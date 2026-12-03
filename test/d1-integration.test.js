@@ -722,6 +722,8 @@ test("ready 拒絕缺少新 migration 的 D1，套用後恢復", async () => {
     db.database.exec(readFileSync(new URL("../migrations/0009_block_notice.sql", import.meta.url), "utf8"));
     assert.equal((await worker.fetch(request(), auditEnv(db))).status, 503);
     db.database.exec(readFileSync(new URL("../migrations/0010_group_fallback.sql", import.meta.url), "utf8"));
+    assert.equal((await worker.fetch(request(), auditEnv(db))).status, 503);
+    db.database.exec(readFileSync(new URL("../migrations/0011_keyword_exemption.sql", import.meta.url), "utf8"));
     assert.equal((await worker.fetch(request(), auditEnv(db))).status, 200);
   } finally { db.close(); }
 });
@@ -739,7 +741,7 @@ test("管理者 /start 更新使用者選單，管理指令仍只對本人可見
   const menus = calls.filter((call) => call.method === "setMyCommands");
   assert.equal(menus.length, 3);
   assert.deepEqual(menus[0].payload.scope, { type: "chat", chat_id: "1" });
-  assert.deepEqual(menus[0].payload.commands.map((item) => item.command), ["start", "help", "status", "keywords", "blocked", "blocknotice", "unblock"]);
+  assert.deepEqual(menus[0].payload.commands.map((item) => item.command), ["start", "help", "status", "keywords", "blocked", "blocknotice", "blockreply", "unblock"]);
   assert.deepEqual(menus[1].payload.scope, { type: "chat_member", chat_id: "-1001", user_id: 1 });
   assert.deepEqual(menus[1].payload.commands.map((item) => item.command),
     ["help", "status", "user", "block", "unblock", "close"]);
@@ -751,7 +753,7 @@ test("管理者 /start 更新使用者選單，管理指令仍只對本人可見
     from: { id: 1, is_bot: false }, text: "/start"
   } }, { BOT_TOKEN: "test-token", ADMIN_USER_ID: "1", BOT_DB: db });
   assert.deepEqual(calls.find((call) => call.method === "setMyCommands").payload.commands
-    .map((item) => item.command), ["start", "help", "status", "keywords", "blocked", "blocknotice", "user", "block", "unblock"]);
+    .map((item) => item.command), ["start", "help", "status", "keywords", "blocked", "blocknotice", "blockreply", "user", "block", "unblock"]);
 }));
 
 test("管理者 /status 顯示近 24 小時更新與 Webhook 待處理數", () => withDatabaseMock(async (db) => {
@@ -1654,7 +1656,7 @@ test("命中關鍵字不轉送、不回覆並自動封鎖；未命中照常轉�
   assert.equal((await db.prepare("SELECT COUNT(*) n FROM message_map WHERE user_id = '2'").first()).n, 0);
   Date.now = () => (user.blocked_notice_at + 3601) * 1000;
   await processUpdate({ message: userMessage(33, { text: "一小時後" }) }, env);
-  assert.deepEqual(calls.map((call) => call.payload.text), [t("zh", "blockedNotice")]);
+  assert.deepEqual(calls.map((call) => call.payload.text), [`${t("zh", "blockedNotice")}\n\n${t("zh", "appealHint")}`]);
   await processUpdate({ message: adminMessage(40, "/unblock 2") }, env);
   await processUpdate({ message: userMessage(41, { text: "誤判後再聯絡" }) }, env);
   assert.equal(calls.at(-1).method, "copyMessage");
@@ -1975,3 +1977,115 @@ test("編輯被限速擋下或已過期的訊息不重試、不通知；已放�
   db.database.exec("INSERT INTO rate_admissions(user_id, generation, rate_key, created_at) VALUES ('2', 0, 'message:12', 1)");
   await assert.rejects(processUpdate({ edited_message: userMessage(12, { text: "對照還沒存好" }) }, env), /尚未建立轉送映射/);
 }));
+
+function adminTopicMessage(messageId, text, topicId) {
+  return { message_id: messageId, text, message_thread_id: topicId, is_topic_message: true,
+    chat: { id: -1001, type: "supergroup", is_forum: true }, from: { id: 1, is_bot: false } };
+}
+
+test("管理者回覆過或手動解封後，該使用者不再比對關鍵字", () => withDatabaseMock(async (db) => {
+  const env = { ...auditEnv(db), MESSAGE_INTERVAL_SECONDS: "0" }, calls = [];
+  globalThis.fetch = recordCalls(calls);
+  await processUpdate({ message: adminMessage(10, "/keywords add 加群") }, env);
+  await processUpdate({ message: userMessage(20, { text: "你好" }) }, env);
+  const { topic_id: topicId } = await db.prepare("SELECT topic_id FROM users WHERE user_id = '2'").first();
+  assert.equal((await db.prepare("SELECT keyword_exempt FROM users WHERE user_id = '2'").first()).keyword_exempt, 0);
+  await processUpdate({ message: adminTopicMessage(30, "你好，請說", topicId) }, env);
+  assert.equal((await db.prepare("SELECT keyword_exempt FROM users WHERE user_id = '2'").first()).keyword_exempt, 1);
+  calls.length = 0;
+  await processUpdate({ message: userMessage(21, { text: "可以拉我加群嗎" }) }, env);
+  assert.equal(calls.at(-1).method, "copyMessage");
+  assert.equal((await db.prepare("SELECT blocked FROM users WHERE user_id = '2'").first()).blocked, 0);
+
+  // A keyword block followed by /unblock also trusts the user.
+  const other = (id, text) => userMessage(id, { chat: { id: 3, type: "private" }, from: { id: 3, is_bot: false }, text });
+  await processUpdate({ message: other(40, "加群") }, env);
+  assert.equal((await db.prepare("SELECT blocked FROM users WHERE user_id = '3'").first()).blocked, 1);
+  await processUpdate({ message: adminMessage(11, "/unblock 3") }, env);
+  calls.length = 0;
+  await processUpdate({ message: other(41, "我說的加群是公司群") }, env);
+  assert.ok(calls.some((call) => call.method === "copyMessage"));
+  const row = await db.prepare("SELECT blocked, keyword_exempt, blocked_keyword FROM users WHERE user_id = '3'").first();
+  assert.deepEqual({ ...row }, { blocked: 0, keyword_exempt: 1, blocked_keyword: null });
+}));
+
+test("/blockreply 自訂封鎖當下的回覆並附申訴方式，off 改回不回覆", () => withDatabaseMock(async (db) => {
+  const env = auditEnv(db), calls = [];
+  globalThis.fetch = recordCalls(calls);
+  await processUpdate({ message: adminMessage(10, "/keywords add 加群") }, env);
+  await processUpdate({ message: adminMessage(11, "/blockreply") }, env);
+  assert.ok(calls.at(-1).payload.text.startsWith(t("zh", "blockReplyEmpty")));
+  await processUpdate({ message: adminMessage(12, "/blockreply 廣告就免了\n慢走不送") }, env);
+  assert.ok(calls.at(-1).payload.text.startsWith(`${t("zh", "blockReplyCurrent")}\n廣告就免了\n慢走不送`));
+  await processUpdate({ message: adminMessage(13, `/blockreply ${"長".repeat(1001)}`) }, env);
+  assert.ok(calls.at(-1).payload.text.startsWith(t("zh", "blockReplyLimit").replace("{max}", 1000)));
+  calls.length = 0;
+  await processUpdate({ message: userMessage(20, { text: "加群送福利" }) }, env);
+  await processUpdate({ message: userMessage(21, { text: "加群加群" }) }, env);
+  const toUser = calls.filter((call) => call.payload.chat_id === 2);
+  assert.deepEqual(toUser.map((call) => call.payload.text), [`廣告就免了\n慢走不送\n\n${t("zh", "appealHint")}`]);
+
+  await processUpdate({ message: adminMessage(14, "/blockreply off") }, env);
+  assert.ok(calls.at(-1).payload.text.startsWith(t("zh", "blockReplyEmpty")));
+  calls.length = 0;
+  await processUpdate({ message: userMessage(30, { chat: { id: 3, type: "private" }, from: { id: 3, is_bot: false }, text: "加群" }) }, env);
+  assert.equal(calls.some((call) => call.payload.chat_id === 3), false);
+  // An older, retried command cannot overwrite the newer setting.
+  await processUpdate({ message: adminMessage(12, "/blockreply 舊設定") }, env);
+  assert.equal((await db.prepare("SELECT keyword_reply FROM bot_settings").first()).keyword_reply, null);
+}));
+
+test("關鍵字封鎖可用 /appeal 申訴一次，手動封鎖與未封鎖者不能申訴", () => withDatabaseMock(async (db) => {
+  const env = auditEnv(db), calls = [];
+  globalThis.fetch = recordCalls(calls);
+  await processUpdate({ message: adminMessage(10, "/keywords add 加群") }, env);
+  await processUpdate({ message: userMessage(20, { text: "加群" }) }, env);
+  calls.length = 0;
+  await processUpdate({ message: userMessage(21, { text: "/appeal" }) }, env);
+  assert.equal(calls.at(-1).payload.text, t("zh", "appealUsage"));
+  calls.length = 0;
+  await processUpdate({ message: userMessage(22, { text: "/appeal 我是要問 <公司> 的群組" }) }, env);
+  assert.deepEqual(calls.map((call) => call.payload.chat_id), ["-1001", 2]);
+  assert.ok(calls[0].payload.text.startsWith(`<b>${t("zh", "appealReceived")}</b>`));
+  assert.ok(calls[0].payload.text.includes("<code>加群</code>"));
+  assert.ok(calls[0].payload.text.includes("我是要問 &lt;公司&gt; 的群組"));
+  assert.ok(calls[0].payload.text.includes("<code>/unblock 2</code>"));
+  assert.equal(calls[1].payload.text, t("zh", "appealSent"));
+  await processUpdate({ message: userMessage(23, { text: "/appeal 再一次" }) }, env);
+  assert.equal(calls.at(-1).payload.text, t("zh", "appealAlready"));
+  assert.equal(calls.filter((call) => call.payload.chat_id === "-1001").length, 1);
+  // After an appeal, the hourly blocked notice no longer repeats the appeal hint.
+  const user = await db.prepare("SELECT blocked_notice_at FROM users WHERE user_id = '2'").first();
+  Date.now = () => (user.blocked_notice_at + 3601) * 1000;
+  await processUpdate({ message: userMessage(24, { text: "還在嗎" }) }, env);
+  assert.equal(calls.at(-1).payload.text, t("zh", "blockedNotice"));
+
+  const other = (id, text) => userMessage(id, { chat: { id: 3, type: "private" }, from: { id: 3, is_bot: false }, text });
+  await processUpdate({ message: other(30, "/appeal 我沒被封") }, env);
+  assert.equal(calls.at(-1).payload.text, t("zh", "appealNotBlocked"));
+  db.database.exec("INSERT INTO users(user_id, created_at, updated_at, blocked) VALUES ('3', 1, 1, 1)");
+  await processUpdate({ message: other(31, "/appeal 放我出來") }, env);
+  assert.equal(calls.at(-1).payload.text, t("zh", "appealUnavailable"));
+}));
+
+test("申訴送不到管理者時退回申訴資格並交給重試", () => withDatabaseMock(async (db) => {
+  const env = auditEnv(db), calls = [];
+  globalThis.fetch = recordCalls(calls);
+  await processUpdate({ message: adminMessage(10, "/keywords add 加群") }, env);
+  await processUpdate({ message: userMessage(20, { text: "加群" }) }, env);
+  globalThis.fetch = groupDownFetch(calls, "Internal Server Error", 500);
+  await assert.rejects(processUpdate({ message: userMessage(21, { text: "/appeal 誤會" }) }, env));
+  assert.equal((await db.prepare("SELECT appeal_at FROM users WHERE user_id = '2'").first()).appeal_at, 0);
+}));
+
+test("migration 0011 讓已被管理者回覆過的既有使用者免比對", () => {
+  const db = new TestD1(10);
+  try {
+    db.database.exec(`INSERT INTO users(user_id, created_at, updated_at) VALUES ('2', 1, 1), ('3', 1, 1);
+      INSERT INTO message_map(source_chat_id, source_message_id, target_chat_id, target_message_id, user_id, created_at)
+      VALUES ('-1001', 5, '2', 9, '2', 1), ('3', 6, '-1001', 10, '3', 1);`);
+    db.database.exec(readFileSync(new URL("../migrations/0011_keyword_exemption.sql", import.meta.url), "utf8"));
+    assert.deepEqual(db.database.prepare("SELECT user_id, keyword_exempt FROM users ORDER BY user_id").all()
+      .map((row) => [row.user_id, row.keyword_exempt]), [["2", 1], ["3", 0]]);
+  } finally { db.close(); }
+});

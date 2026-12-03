@@ -14,7 +14,7 @@ const messages = {
     keywordsList: "關鍵字黑名單（{count} 個）：",
     keywordsEmpty: "關鍵字黑名單目前是空的。",
     keywordsLimit: "未變更：最多 {max} 個關鍵字，每個最多 {length} 字。",
-    keywordsControls: "/keywords add 詞1,詞2 — 加入\n/keywords del 詞1,詞2 — 移除\n/keywords clear — 清空\n多個用英文逗號分隔；不分大小寫與全半形，英文與數字須整個單字相符，中日文出現即算。比對文字、說明、隱藏連結、按鈕、顯示名稱與轉貼來源，命中時不轉送並自動封鎖；可用 /unblock USER_ID 解除。僅管理者私訊可修改。",
+    keywordsControls: "/keywords add 詞1,詞2 — 加入\n/keywords del 詞1,詞2 — 移除\n/keywords clear — 清空\n多個用英文逗號分隔；不分大小寫與全半形，英文與數字須整個單字相符，中日文出現即算。比對文字、說明、隱藏連結、按鈕、顯示名稱與轉貼來源，命中時不轉送並自動封鎖；可用 /unblock USER_ID 解除。管理者回覆過或手動解封過的使用者不再比對。僅管理者私訊可修改。",
     autoBlocked: "已依關鍵字自動封鎖",
     matchedKeyword: "觸發關鍵字",
     blockedAt: "時間",
@@ -30,6 +30,19 @@ const messages = {
     blockedListHint: "用 /unblock USER_ID 解除封鎖。",
     command_blocked: "查看封鎖清單",
     command_blocknotice: "開關自動封鎖通知",
+    command_blockreply: "設定自動封鎖時的回覆",
+    blockReplyCurrent: "自動封鎖時回覆對方：",
+    blockReplyEmpty: "自動封鎖時不回覆對方（預設）。",
+    blockReplyControls: "/blockreply 文字 — 設定回覆，可多行\n/blockreply off — 改回不回覆\n回覆只在封鎖當下發一次；後面一律附上申訴方式。",
+    blockReplyLimit: "未變更：回覆最多 {max} 字。",
+    appealHint: "如果是誤封，請傳送「/appeal 說明」提出申訴，限一次。",
+    appealUsage: "請在指令後附上說明，例如：/appeal 我是來詢問合作的",
+    appealSent: "申訴已送出，請等待管理者處理。",
+    appealAlready: "你已經申訴過，請等待管理者處理。",
+    appealUnavailable: "這次封鎖無法申訴。",
+    appealNotBlocked: "你目前沒有被封鎖，直接傳送訊息即可。",
+    appealReceived: "收到封鎖申訴",
+    appealReason: "申訴內容",
     groupUnavailable: "管理群組目前無法使用，使用者訊息已改轉到這裡。直接回覆轉來的訊息即可送回；群組恢復後，新訊息會自動回到話題。此提示每小時最多一則。",
     failureReason: "原因",
     replyRequired: "這則訊息未送出。請使用「回覆」選擇 Bot 轉來的使用者訊息。",
@@ -55,6 +68,7 @@ const messages = {
 /keywords — 查看關鍵字黑名單；用 add／del／clear 修改
 /blocked — 查看封鎖清單
 /blocknotice — 查看自動封鎖通知；用 on／off 開關
+/blockreply — 查看封鎖時給對方的回覆；可自訂或關閉
 群組無法使用時，訊息改轉到私訊，直接回覆即可送回。
 
 話題內的一般訊息會送給該使用者。`,
@@ -71,6 +85,7 @@ const messages = {
 /keywords — 查看關鍵字黑名單；用 add／del／clear 修改
 /blocked — 查看封鎖清單
 /blocknotice — 查看自動封鎖通知；用 on／off 開關
+/blockreply — 查看封鎖時給對方的回覆；可自訂或關閉
 
 一般回覆會送給該使用者。`,
     adminStatus: "近 24 小時處理狀態",
@@ -132,7 +147,7 @@ const messages = {
     keywordsList: "キーワードのブロックリスト（{count} 件）：",
     keywordsEmpty: "キーワードのブロックリストは空です。",
     keywordsLimit: "変更していません：最大 {max} 件、各 {length} 文字までです。",
-    keywordsControls: "/keywords add 語1,語2 — 追加\n/keywords del 語1,語2 — 削除\n/keywords clear — すべて削除\n複数は半角カンマで区切ります。大文字小文字・全角半角は区別しません。英字と数字は単語全体が一致した場合のみ、中国語・日本語は含まれていれば一致とします。テキスト、キャプション、隠しリンク、ボタン、表示名、転送元を照合し、一致すると転送せず自動でブロックします。/unblock USER_ID で解除できます。管理者の個別チャットでのみ変更できます。",
+    keywordsControls: "/keywords add 語1,語2 — 追加\n/keywords del 語1,語2 — 削除\n/keywords clear — すべて削除\n複数は半角カンマで区切ります。大文字小文字・全角半角は区別しません。英字と数字は単語全体が一致した場合のみ、中国語・日本語は含まれていれば一致とします。テキスト、キャプション、隠しリンク、ボタン、表示名、転送元を照合し、一致すると転送せず自動でブロックします。/unblock USER_ID で解除できます。管理者が返信した、または手動で解除したユーザーは照合しません。管理者の個別チャットでのみ変更できます。",
     autoBlocked: "キーワードにより自動ブロックしました",
     matchedKeyword: "一致したキーワード",
     blockedAt: "日時",
@@ -148,6 +163,19 @@ const messages = {
     blockedListHint: "/unblock USER_ID で解除できます。",
     command_blocked: "ブロック一覧を表示",
     command_blocknotice: "自動ブロック通知を設定",
+    command_blockreply: "自動ブロック時の返信を設定",
+    blockReplyCurrent: "自動ブロック時に相手へ送る返信：",
+    blockReplyEmpty: "自動ブロック時は返信しません（既定）。",
+    blockReplyControls: "/blockreply 文字 — 返信を設定（複数行可）\n/blockreply off — 返信しない設定に戻す\n返信はブロック時に一度だけ送り、末尾に異議申し立ての方法を付けます。",
+    blockReplyLimit: "変更していません：返信は最大 {max} 文字です。",
+    appealHint: "誤ってブロックされた場合は「/appeal 説明」で異議を申し立ててください（1回のみ）。",
+    appealUsage: "コマンドの後に説明を付けてください。例：/appeal 取引の問い合わせです",
+    appealSent: "異議申し立てを送信しました。管理者の対応をお待ちください。",
+    appealAlready: "すでに異議を申し立てています。管理者の対応をお待ちください。",
+    appealUnavailable: "このブロックには異議を申し立てられません。",
+    appealNotBlocked: "現在ブロックされていません。そのままメッセージを送信できます。",
+    appealReceived: "ブロックへの異議申し立て",
+    appealReason: "内容",
     groupUnavailable: "管理グループが現在使えないため、ユーザーのメッセージをこちらに転送しています。転送されたメッセージに返信すると相手に届きます。グループが復旧すると、新しいメッセージは自動でトピックに戻ります。この通知は1時間に最大1回です。",
     failureReason: "原因",
     replyRequired: "このメッセージは送信されていません。Bot が転送したユーザーのメッセージを選んで返信してください。",
@@ -173,6 +201,7 @@ Bot との個別チャット：
 /keywords — キーワードのブロックリストを表示・編集（add／del／clear）
 /blocked — ブロック一覧を表示
 /blocknotice — 自動ブロック通知を表示・設定（on／off）
+/blockreply — ブロック時に相手へ送る返信を表示・変更・無効化
 グループが使えない間はメッセージをこの個別チャットに転送し、返信すると相手に届きます。
 
 トピック内の通常のメッセージは、そのユーザーに送られます。`,
@@ -189,6 +218,7 @@ Bot との個別チャット：
 /keywords — キーワードのブロックリストを表示・編集（add／del／clear）
 /blocked — ブロック一覧を表示
 /blocknotice — 自動ブロック通知を表示・設定（on／off）
+/blockreply — ブロック時に相手へ送る返信を表示・変更・無効化
 
 通常の返信は、そのユーザーに送られます。`,
     adminStatus: "過去24時間の処理状況",
@@ -250,7 +280,7 @@ Bot との個別チャット：
     keywordsList: "Keyword blocklist ({count}):",
     keywordsEmpty: "The keyword blocklist is empty.",
     keywordsLimit: "Not changed: up to {max} keywords, {length} characters each.",
-    keywordsControls: "/keywords add word1,word2 — Add\n/keywords del word1,word2 — Remove\n/keywords clear — Remove all\nSeparate multiple keywords with commas. Matching ignores case and full/half width. Latin words and numbers must match as whole words; Chinese and Japanese match anywhere. Text, captions, hidden links, buttons, display names, and forward sources are checked; a match is not relayed and the sender is blocked automatically. Use /unblock USER_ID to undo. Only the admin can change this in their private chat.",
+    keywordsControls: "/keywords add word1,word2 — Add\n/keywords del word1,word2 — Remove\n/keywords clear — Remove all\nSeparate multiple keywords with commas. Matching ignores case and full/half width. Latin words and numbers must match as whole words; Chinese and Japanese match anywhere. Text, captions, hidden links, buttons, display names, and forward sources are checked; a match is not relayed and the sender is blocked automatically. Use /unblock USER_ID to undo. Users the admin has replied to or unblocked manually are no longer checked. Only the admin can change this in their private chat.",
     autoBlocked: "Blocked automatically by keyword",
     matchedKeyword: "Matched keyword",
     blockedAt: "Time",
@@ -266,6 +296,19 @@ Bot との個別チャット：
     blockedListHint: "Use /unblock USER_ID to unblock.",
     command_blocked: "Show blocked users",
     command_blocknotice: "Manage auto-block notices",
+    command_blockreply: "Set the auto-block reply",
+    blockReplyCurrent: "Reply sent to auto-blocked users:",
+    blockReplyEmpty: "Auto-blocked users get no reply (default).",
+    blockReplyControls: "/blockreply text — Set the reply (multiple lines allowed)\n/blockreply off — Send no reply\nThe reply is sent once, at the moment of the block, followed by how to appeal.",
+    blockReplyLimit: "Not changed: the reply can be at most {max} characters.",
+    appealHint: "If this was a mistake, send \"/appeal explanation\" to appeal. You can appeal once.",
+    appealUsage: "Add an explanation after the command, for example: /appeal I am asking about a collaboration",
+    appealSent: "Your appeal has been sent. Please wait for the admin.",
+    appealAlready: "You have already appealed. Please wait for the admin.",
+    appealUnavailable: "This block cannot be appealed.",
+    appealNotBlocked: "You are not blocked. Just send your message.",
+    appealReceived: "Block appeal received",
+    appealReason: "Appeal",
     groupUnavailable: "The admin group is currently unavailable, so user messages are being relayed here. Reply to a relayed message to send it back. Once the group works again, new messages return to topics automatically. This alert is sent at most once an hour.",
     failureReason: "Reason",
     replyRequired: "This message was not sent. Use Reply on a user message relayed by the bot.",
@@ -291,6 +334,7 @@ In your private chat with the bot:
 /keywords — Show the keyword blocklist; use add/del/clear to edit it
 /blocked — Show blocked users
 /blocknotice — Show auto-block notices; use on/off to change them
+/blockreply — Show, set, or turn off the reply sent to auto-blocked users
 If the group is unavailable, messages are relayed to this private chat instead; reply to send them back.
 
 Regular messages in the topic go to that user.`,
@@ -307,6 +351,7 @@ In your private chat with the bot:
 /keywords — Show the keyword blocklist; use add/del/clear to edit it
 /blocked — Show blocked users
 /blocknotice — Show auto-block notices; use on/off to change them
+/blockreply — Show, set, or turn off the reply sent to auto-blocked users
 
 Regular replies go to that user.`,
     adminStatus: "Processing status — past 24 hours",

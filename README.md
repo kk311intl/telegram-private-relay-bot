@@ -114,6 +114,8 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 | 管理者私訊 Bot | `/unblock USER_ID` | 依 ID 解封，適用於自動封鎖或已無話題的使用者 |
 | 管理者私訊 Bot | `/keywords`、`/keywords add 詞1,詞2`、`/keywords del 詞1,詞2`、`/keywords clear` | 查看、加入、移除或清空關鍵字黑名單 |
 | 管理者私訊 Bot | `/blocked`、`/blocknotice`、`/blocknotice on`、`/blocknotice off` | 查看封鎖清單；查看或開關自動封鎖通知 |
+| 管理者私訊 Bot | `/blockreply`、`/blockreply 文字`、`/blockreply off` | 查看、設定或關閉自動封鎖當下給對方的回覆 |
+| 被關鍵字封鎖的使用者 | `/appeal 說明` | 向管理者申訴，每次封鎖限一次 |
 | 管理群組的使用者話題 | `/user`、`/block`、`/unblock`、`/close`、`/help`、`/status` | 查資料、封鎖／解封、關閉話題、查指令／狀態 |
 | 管理者私訊模式，管理者回覆轉來的訊息 | `/user`、`/block`、`/unblock` | 操作該訊息所屬的使用者 |
 
@@ -129,7 +131,7 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 
 ### 關鍵字黑名單
 
-一般使用者直接傳訊即可，沒有驗證或答題。使用者的文字、媒體說明、隱藏在文字下的連結、訊息按鈕、顯示名稱或轉貼來源含黑名單中任一關鍵字時，Bot 不轉送、不回覆，並自動封鎖該使用者。比對不分大小寫與全半形，忽略不可見字元；英文與數字須整個單字相符（`ad` 不會命中 `address`），中日文沒有詞的邊界，出現即算，太短的中文詞可能誤擋。封鎖後 1 小時內不回應，之後沿用一般封鎖提示；誤判時用 `/unblock USER_ID` 解除。使用者把已轉送的訊息編輯成含關鍵字時，同樣不同步並封鎖。相簿逐則判斷，觸發封鎖後其餘項目不再轉送，已送出的不撤回。
+一般使用者直接傳訊即可，沒有驗證或答題。使用者的文字、媒體說明、隱藏在文字下的連結、訊息按鈕、顯示名稱或轉貼來源含黑名單中任一關鍵字時，Bot 不轉送，並自動封鎖該使用者（預設不回覆，可用 `/blockreply` 設定）。比對不分大小寫與全半形，忽略不可見字元；英文與數字須整個單字相符（`ad` 不會命中 `address`），中日文沒有詞的邊界，出現即算，太短的中文詞可能誤擋。封鎖後 1 小時內不回應，之後沿用一般封鎖提示；誤判時用 `/unblock USER_ID` 解除。使用者把已轉送的訊息編輯成含關鍵字時，同樣不同步並封鎖。相簿逐則判斷，觸發封鎖後其餘項目不再轉送，已送出的不撤回。
 
 管理者私訊 Bot 傳 `/keywords` 查看名單，`/keywords add 詞1,詞2` 一次加入多個（英文逗號分隔，也接受全形逗號），`/keywords del 詞1,詞2` 移除，`/keywords clear` 清空。最多 100 個、每個 30 字以內，重複的自動略過。名單保存在 D1，修改無須重新部署。
 
@@ -137,7 +139,11 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 
 用量：名單在每個暖 Worker 的記憶體快取 1 分鐘，正常訊息最多每分鐘多讀一筆設定；比對新增的欄位只在記憶體內進行，不增加 D1 用量。處理修改指令的 Worker 立即生效，其他 Worker 最遲 1 分鐘。命中時只寫入一筆封鎖並發一則通知，不建立話題或對照。沒有新增依賴、服務或排程；每個 Webhook 的既有去重寫入仍會消耗額度，這不是抗流量攻擊服務。
 
-升級前套用 `0008_keyword_blocklist.sql`、`0009_block_notice.sql` 與 `0010_group_fallback.sql`。原有的算術驗證與 `/captcha` 已移除，舊的 `CAPTCHA_ENABLED` 變數會被忽略；舊資料欄位保留不刪。升級時仍在答題的使用者之後直接轉送，暫存的第一則訊息不再補送。
+黑名單只擋陌生人：管理者回覆過某位使用者（話題或私訊回覆送達對方）之後，或用 `/unblock` 解除過封鎖的使用者，之後的訊息不再比對關鍵字，避免正常對話中提到相同字詞時被誤封。管理者 `/block` 的手動封鎖不受影響。
+
+自動封鎖預設不回覆對方。管理者私訊 `/blockreply 文字` 可設定封鎖當下回給對方的一則訊息（可多行，最多 1000 字，例如嘲諷或說明），`/blockreply off` 改回不回覆；設定保存在 D1。回覆後面一律附上申訴方式；沒設定回覆時，對方 1 小時後再傳訊才會在封鎖提示中看到申訴方式。被關鍵字封鎖的使用者可傳 `/appeal 說明` 申訴，每次封鎖限一次；申訴連同觸發的關鍵字、使用者資料與解除指令，發到自動封鎖通知的同一處（不受 `/blocknotice off` 影響）。管理者手動封鎖的使用者不能申訴。
+
+升級前套用 `0008_keyword_blocklist.sql`、`0009_block_notice.sql`、`0010_group_fallback.sql` 與 `0011_keyword_exemption.sql`；`0011` 會把已被管理者回覆過的既有使用者設為免比對。原有的算術驗證與 `/captcha` 已移除，舊的 `CAPTCHA_ENABLED` 變數會被忽略；舊資料欄位保留不刪。升級時仍在答題的使用者之後直接轉送，暫存的第一則訊息不再補送。
 
 ### 資料與限制
 
@@ -282,6 +288,8 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 | Bot との個別チャット（管理者） | `/unblock USER_ID` | ID による解除。自動ブロックやトピックのないユーザーにも使えます |
 | Bot との個別チャット（管理者） | `/keywords`、`/keywords add 語1,語2`、`/keywords del 語1,語2`、`/keywords clear` | キーワードのブロックリストの表示、追加、削除、全削除 |
 | Bot との個別チャット（管理者） | `/blocked`、`/blocknotice`、`/blocknotice on`、`/blocknotice off` | ブロック一覧の表示、自動ブロック通知の表示と切り替え |
+| Bot との個別チャット（管理者） | `/blockreply`、`/blockreply 文字`、`/blockreply off` | 自動ブロック時に相手へ送る返信の表示・設定・無効化 |
+| キーワードでブロックされたユーザー | `/appeal 説明` | 管理者への異議申し立て（ブロックごとに1回） |
 | 管理グループのユーザートピック | `/user`、`/block`、`/unblock`、`/close`、`/help`、`/status` | 情報表示、ブロック／解除、トピックを閉じる、案内／状況確認 |
 | 管理者個別チャットモードで転送メッセージへの管理者の返信 | `/user`、`/block`、`/unblock` | そのメッセージのユーザーを操作 |
 
@@ -297,7 +305,7 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 
 ### キーワードのブロックリスト
 
-ユーザーは確認や問題なしでそのまま送信できます。テキスト、メディアのキャプション、文字に埋め込まれたリンク、メッセージのボタン、表示名、転送元のいずれかにブロックリストのキーワードが含まれると、Bot は転送も返信もせず、そのユーザーを自動でブロックします。大文字小文字・全角半角を区別せず、不可視文字は無視します。英字と数字は単語全体の一致が必要で（`ad` は `address` に一致しません）、中国語・日本語は単語の境界がないため含まれていれば一致し、短すぎる語は誤検知の原因になります。ブロック後1時間は応答せず、その後は通常のブロック通知を使います。誤検知は `/unblock USER_ID` で解除してください。転送済みメッセージをキーワード入りに編集した場合も同期せずブロックします。アルバムは1件ずつ判定し、ブロック後の残りは転送しません。送信済みの分は取り消しません。
+ユーザーは確認や問題なしでそのまま送信できます。テキスト、メディアのキャプション、文字に埋め込まれたリンク、メッセージのボタン、表示名、転送元のいずれかにブロックリストのキーワードが含まれると、Bot は転送せず、そのユーザーを自動でブロックします（既定では返信なし。`/blockreply` で設定可）。大文字小文字・全角半角を区別せず、不可視文字は無視します。英字と数字は単語全体の一致が必要で（`ad` は `address` に一致しません）、中国語・日本語は単語の境界がないため含まれていれば一致し、短すぎる語は誤検知の原因になります。ブロック後1時間は応答せず、その後は通常のブロック通知を使います。誤検知は `/unblock USER_ID` で解除してください。転送済みメッセージをキーワード入りに編集した場合も同期せずブロックします。アルバムは1件ずつ判定し、ブロック後の残りは転送しません。送信済みの分は取り消しません。
 
 管理者は Bot との個別チャットで `/keywords` を送ると一覧を確認でき、`/keywords add 語1,語2` で複数を一度に追加（半角カンマ区切り、全角カンマも可）、`/keywords del 語1,語2` で削除、`/keywords clear` ですべて削除します。最大100件、各30文字までで、重複は自動で除外します。一覧は D1 に保存され、変更に再デプロイは不要です。
 
@@ -305,7 +313,11 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 
 使用量：一覧は稼働中の Worker ごとに1分間メモリにキャッシュするため、通常メッセージで追加される読み取りは1分に最大1件です。追加した照合項目はメモリ内で処理し、D1 の使用量は増えません。変更コマンドを処理した Worker では即時、他の Worker でも1分以内に反映されます。一致時はブロックを1件書き込み通知を1件送るだけで、トピックや対応記録は作りません。依存関係・サービス・定期処理の追加はありませんが、Webhook の既存の重複防止処理は引き続き枠を消費します。大量アクセスを防ぐ仕組みではありません。
 
-更新前に `0008_keyword_blocklist.sql`、`0009_block_notice.sql`、`0010_group_fallback.sql` を適用してください。従来の計算確認と `/captcha` は削除し、古い `CAPTCHA_ENABLED` 変数は無視されます。古いデータ列は残します。更新時に回答待ちだったユーザーはその後そのまま転送され、一時保存された最初のメッセージは自動転送されません。
+ブロックリストは見知らぬ相手だけに適用します。管理者が一度返信した（トピックまたは個別チャットの返信が相手に届いた）ユーザーと、`/unblock` で解除したユーザーは、以後キーワードを照合しません。通常の会話で同じ語に触れても誤ってブロックされないためです。管理者の `/block` による手動ブロックは変わりません。
+
+自動ブロック時は既定で相手に返信しません。管理者は個別チャットの `/blockreply 文字` で、ブロック時に一度だけ送る返信（複数行可、最大1000文字。皮肉や説明など）を設定でき、`/blockreply off` で返信しない設定に戻せます。設定は D1 に保存されます。返信の末尾には必ず異議申し立ての方法を付けます。返信を設定していない場合、相手は1時間後に再送したときのブロック通知で申し立て方法を知ります。キーワードでブロックされたユーザーは `/appeal 説明` で異議を申し立てられます（ブロックごとに1回）。申し立ては一致したキーワード、ユーザー情報、解除コマンドとともに自動ブロック通知と同じ場所に届きます（`/blocknotice off` の影響を受けません）。管理者が手動でブロックしたユーザーは申し立てできません。
+
+更新前に `0008_keyword_blocklist.sql`、`0009_block_notice.sql`、`0010_group_fallback.sql`、`0011_keyword_exemption.sql` を適用してください。`0011` は管理者がすでに返信したユーザーを照合対象から外します。従来の計算確認と `/captcha` は削除し、古い `CAPTCHA_ENABLED` 変数は無視されます。古いデータ列は残します。更新時に回答待ちだったユーザーはその後そのまま転送され、一時保存された最初のメッセージは自動転送されません。
 
 ### データと制限
 
@@ -450,6 +462,8 @@ Users message the bot privately. The admin replies in the matching topic or, in 
 | Admin's private chat with the bot | `/unblock USER_ID` | Unblock by ID, including auto-blocked users and users without a topic |
 | Admin's private chat with the bot | `/keywords`, `/keywords add word1,word2`, `/keywords del word1,word2`, `/keywords clear` | Show, add to, remove from, or clear the keyword blocklist |
 | Admin's private chat with the bot | `/blocked`, `/blocknotice`, `/blocknotice on`, `/blocknotice off` | Show blocked users; show or toggle auto-block notices |
+| Admin's private chat with the bot | `/blockreply`, `/blockreply text`, `/blockreply off` | Show, set, or turn off the reply sent at the moment of an auto-block |
+| A user blocked by a keyword | `/appeal explanation` | Appeal to the admin, once per block |
 | User topic in the admin group | `/user`, `/block`, `/unblock`, `/close`, `/help`, `/status` | User details, block/unblock, close topic, help/status |
 | Admin private-chat mode: reply to a relayed message | `/user`, `/block`, `/unblock` | Act on the user belonging to that message |
 
@@ -465,7 +479,7 @@ The user command menu contains only `/start`. Buttons below the welcome message 
 
 ### Keyword blocklist
 
-Users simply send messages, with no check or question. If a user's text, media caption, hidden link, message button, display name, or forward source contains any keyword on the blocklist, the bot does not relay or reply and blocks the sender automatically. Matching ignores case, full/half width, and invisible characters. Latin words and numbers must match whole (`ad` does not match `address`); Chinese and Japanese have no word boundaries and match anywhere, so very short CJK keywords can cause false positives. Blocked users get no response for the first hour, then the usual blocked notice. Undo a false positive with `/unblock USER_ID`. Editing a relayed message to include a keyword also blocks the sender without syncing the edit. Albums are checked item by item; after a block, remaining items are not relayed, and items already sent are not withdrawn.
+Users simply send messages, with no check or question. If a user's text, media caption, hidden link, message button, display name, or forward source contains any keyword on the blocklist, the bot does not relay it and blocks the sender automatically (with no reply unless set with `/blockreply`). Matching ignores case, full/half width, and invisible characters. Latin words and numbers must match whole (`ad` does not match `address`); Chinese and Japanese have no word boundaries and match anywhere, so very short CJK keywords can cause false positives. Blocked users get no response for the first hour, then the usual blocked notice. Undo a false positive with `/unblock USER_ID`. Editing a relayed message to include a keyword also blocks the sender without syncing the edit. Albums are checked item by item; after a block, remaining items are not relayed, and items already sent are not withdrawn.
 
 The admin sends `/keywords` privately to view the list, `/keywords add word1,word2` to add several at once (comma-separated; full-width commas also work), `/keywords del word1,word2` to remove them, and `/keywords clear` to remove all. Up to 100 keywords of 30 characters each; duplicates are skipped. The list is stored in D1 and changes need no redeploy.
 
@@ -473,7 +487,11 @@ Each automatic block sends one notice with the matched keyword, time, name, user
 
 Usage: each warm Worker caches the list in memory for one minute, so normal messages add at most one settings read per minute; the extra checked fields are compared in memory and add no D1 usage. The Worker handling a change applies it immediately, others within a minute. A match writes one block record and sends one notice, creating no topic or mapping. No dependencies, services, or schedules are added. Existing webhook deduplication still consumes quota on each update; this is not flood protection.
 
-Apply `0008_keyword_blocklist.sql`, `0009_block_notice.sql`, and `0010_group_fallback.sql` before upgrading. The arithmetic check and `/captcha` were removed, and an old `CAPTCHA_ENABLED` variable is ignored. Old data columns are kept. Users still answering a question when you upgrade are relayed directly afterwards; their staged first message is not replayed.
+The blocklist only applies to strangers. Once the admin has replied to a user (a topic or private reply reached them), or has lifted a block with `/unblock`, that user's later messages are no longer checked, so a normal conversation that mentions the same words is not blocked by mistake. Manual blocks with `/block` are unaffected.
+
+By default an auto-blocked user gets no reply. In a private chat the admin can set a reply sent once at the moment of the block with `/blockreply text` (multiple lines, up to 1000 characters; a taunt or an explanation, for example) and turn it off with `/blockreply off`; the setting is stored in D1. The reply always ends with how to appeal. Without a reply, the user learns how to appeal from the blocked notice when writing again after an hour. A user blocked by a keyword can appeal once per block with `/appeal explanation`; the appeal, with the matched keyword, user details, and the unblock command, goes to the same place as auto-block notices (even with `/blocknotice off`). Users the admin blocked manually cannot appeal.
+
+Apply `0008_keyword_blocklist.sql`, `0009_block_notice.sql`, `0010_group_fallback.sql`, and `0011_keyword_exemption.sql` before upgrading. `0011` exempts existing users the admin has already replied to. The arithmetic check and `/captcha` were removed, and an old `CAPTCHA_ENABLED` variable is ignored. Old data columns are kept. Users still answering a question when you upgrade are relayed directly afterwards; their staged first message is not replayed.
 
 ### Data and limits
 

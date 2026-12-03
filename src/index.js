@@ -15,6 +15,8 @@ const MAX_KEYWORD_LENGTH = 30;
 const WORD_CHAR = /[\p{Script=Latin}\p{Nd}_]/u;
 const BLOCKED_LIST_LIMIT = 30;
 const GROUP_ALERT_SECONDS = 3600;
+const MAX_BLOCK_REPLY_LENGTH = 1000;
+const MAX_APPEAL_LENGTH = 500;
 const USER_LANGUAGES = { zh: "中文", en: "English", ja: "日本語" };
 let botIdentity;
 let languageWebhookToken;
@@ -181,12 +183,15 @@ async function processAdminPrivateMessage(message, env) {
   if (command === "status") return sendAdminStatus(message.chat.id, undefined, env);
   if (command === "keywords") return processKeywordCommand(message, env);
   if (command === "blocknotice") return processBlockNoticeCommand(message, env);
+  if (command === "blockreply") return processBlockReplyCommand(message, env);
   if (command === "blocked") return sendBlockedList(message, env);
   if (command === "unblock") {
     const targetId = /^\/unblock(?:@[A-Za-z0-9_]+)?\s+(\d+)\s*$/i.exec(message.text.trim())?.[1];
     if (targetId) {
+      // An unblock is the admin's judgment that the user is legitimate, so keywords stop applying to them.
       const result = await env.BOT_DB.prepare(`
-        UPDATE users SET blocked = 0, blocked_notice_at = 0, updated_at = ?
+        UPDATE users SET blocked = 0, blocked_notice_at = 0, keyword_exempt = 1,
+          blocked_keyword = NULL, appeal_at = 0, updated_at = ?
         WHERE user_id = ? AND blocked = 1
       `).bind(Math.floor(Date.now() / 1000), targetId).run();
       await telegram(env, "sendMessage", {
@@ -220,8 +225,8 @@ async function configureAdminMenu(env) {
     await telegram(env, "setMyCommands", {
       scope: { type: "chat", chat_id: env.ADMIN_USER_ID },
       commands: commands(env.ADMIN_GROUP_ID
-        ? ["start", "help", "status", "keywords", "blocked", "blocknotice", "unblock"]
-        : ["start", "help", "status", "keywords", "blocked", "blocknotice", "user", "block", "unblock"])
+        ? ["start", "help", "status", "keywords", "blocked", "blocknotice", "blockreply", "unblock"]
+        : ["start", "help", "status", "keywords", "blocked", "blocknotice", "blockreply", "user", "block", "unblock"])
     });
     if (env.ADMIN_GROUP_ID) {
       await telegram(env, "setMyCommands", {
@@ -323,12 +328,14 @@ async function processUserMessage(message, env) {
     });
     return;
   }
+  if (command === "appeal") return processAppeal(message, user, env, now);
   if (user?.blocked) {
     if (await claimBlockedNotice(env.BOT_DB, userId, now)) {
       try {
         await telegram(env, "sendMessage", {
           chat_id: message.chat.id,
           text: userText(env, "blockedNotice", "BLOCKED_MESSAGE")
+            + (user.blocked_keyword != null && !user.appeal_at ? `\n\n${userText(env, "appealHint")}` : "")
         });
       } catch (error) {
         await releaseBlockedNotice(env.BOT_DB, userId, now).catch(() => {});
@@ -355,8 +362,9 @@ async function processUserMessage(message, env) {
     await telegram(env, "sendMessage", { chat_id: message.chat.id, text: userText(env, "unknownCommand") });
     return;
   }
-  // Matches are dropped silently and the sender is blocked before any profile, topic or route is written.
-  const keyword = await findBlockedKeyword(message, env);
+  // Matches are dropped and the sender is blocked before any profile, topic or route is written.
+  // Once the admin has replied (or unblocked them), the conversation is real and keywords no longer apply.
+  const keyword = user?.keyword_exempt ? null : await findBlockedKeyword(message, env);
   if (keyword) return blockByKeyword(message, keyword, env);
   if (await getMessageMap(env.BOT_DB, String(message.chat.id), message.message_id)) return;
 
@@ -540,8 +548,9 @@ function readKeywordList(value) {
   }
 }
 
-function cacheSettings(env, list, notify) {
-  const entry = { list, normalized: list.map(normalizeKeyword), notify: notify !== 0,
+function cacheSettings(env, list, row) {
+  const entry = { list, normalized: list.map(normalizeKeyword), notify: row.block_notice !== 0,
+    reply: typeof row.keyword_reply === "string" && row.keyword_reply ? row.keyword_reply : null,
     expires: Date.now() + KEYWORD_CACHE_MS };
   keywordCache.set(env.BOT_DB, entry);
   return entry;
@@ -549,7 +558,8 @@ function cacheSettings(env, list, notify) {
 
 async function readKeywordSettings(env) {
   const row = await env.BOT_DB.prepare(`
-    SELECT blocked_keywords, keywords_message_id, block_notice, block_notice_message_id
+    SELECT blocked_keywords, keywords_message_id, block_notice, block_notice_message_id,
+      keyword_reply, keyword_reply_message_id
     FROM bot_settings WHERE id = 1
   `).first();
   if (!row) throw new RetryableError("關鍵字設定遺失，暫停處理");
@@ -558,7 +568,7 @@ async function readKeywordSettings(env) {
 
 async function refreshSettings(env) {
   const row = await readKeywordSettings(env);
-  return cacheSettings(env, readKeywordList(row.blocked_keywords), row.block_notice);
+  return cacheSettings(env, readKeywordList(row.blocked_keywords), row);
 }
 
 async function loadSettings(env) {
@@ -594,41 +604,94 @@ async function blockByKeyword(message, keyword, env) {
   const now = Math.floor(Date.now() / 1000), from = message.from;
   // The notice timestamp keeps the first follow-up hour silent; later messages get the usual blocked notice.
   const result = await env.BOT_DB.prepare(`
-    INSERT INTO users(user_id, username, first_name, last_name, created_at, updated_at, blocked, blocked_notice_at)
-    VALUES (?, ?, ?, ?, ?, ?, 1, ?)
+    INSERT INTO users(user_id, username, first_name, last_name, created_at, updated_at, blocked, blocked_notice_at,
+      blocked_keyword, appeal_at)
+    VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, 0)
     ON CONFLICT(user_id) DO UPDATE SET blocked = 1, blocked_notice_at = excluded.blocked_notice_at,
-      updated_at = excluded.updated_at
+      blocked_keyword = excluded.blocked_keyword, appeal_at = 0, updated_at = excluded.updated_at
     WHERE users.blocked = 0
-  `).bind(String(from.id), from.username || null, from.first_name || "", from.last_name || "", now, now, now).run();
+  `).bind(String(from.id), from.username || null, from.first_name || "", from.last_name || "", now, now, now,
+    keyword).run();
   // Only the update that actually blocked the sender reports it, so retries and floods notify once.
-  if (Number(result.meta?.changes || 0) !== 1 || !(await loadSettings(env)).notify) return;
+  if (Number(result.meta?.changes || 0) !== 1) return;
+  const settings = await loadSettings(env);
+  // Best effort: the block is already stored, and a retry must not block, reply or notify twice.
+  if (settings.reply) {
+    await telegram(env, "sendMessage", {
+      chat_id: from.id,
+      text: `${settings.reply}\n\n${userText(env, "appealHint")}`
+    }).catch((error) => {
+      console.log(JSON.stringify({ event: "block_reply_failed", error: sanitizeError(error) }));
+    });
+  }
+  if (!settings.notify) return;
   const language = env.BOT_LANGUAGE;
   const separator = t(language, "fieldSeparator");
-  const name = safeIdentityText([from.first_name, from.last_name].filter(Boolean).join(" "));
-  const text = [
+  await notifyAdmin(env, [
     `<b>${t(language, "autoBlocked")}</b>`,
     `${t(language, "matchedKeyword")}${separator}<code>${escapeHtml(keyword)}</code>`,
     `${t(language, "blockedAt")}${separator}${escapeHtml(formatDateTime(now, env))}`,
+    ...identityLines(from, language),
+    `${t(language, "unblockHint")}${separator}<code>/unblock ${escapeHtml(String(from.id))}</code>`
+  ].join("\n")).catch((error) => {
+    console.log(JSON.stringify({ event: "block_notice_failed", error: sanitizeError(error) }));
+  });
+}
+
+function identityLines(from, language) {
+  const separator = t(language, "fieldSeparator");
+  const name = safeIdentityText([from.first_name, from.last_name].filter(Boolean).join(" "));
+  return [
     `${t(language, "name")}${separator}${escapeHtml(truncate(name, 64)) || t(language, "notProvided")}`,
     `${t(language, "username")}${separator}${from.username
       ? `@${escapeHtml(safeIdentityText(from.username))}` : t(language, "notSet")}`,
-    `User ID${separator}<code>${escapeHtml(String(from.id))}</code>`,
-    `${t(language, "unblockHint")}${separator}<code>/unblock ${escapeHtml(String(from.id))}</code>`
-  ].join("\n");
+    `User ID${separator}<code>${escapeHtml(String(from.id ?? from.user_id))}</code>`
+  ];
+}
+
+// Block notices and appeals go to General in topic mode, or to the admin privately.
+async function notifyAdmin(env, text) {
   const send = (chatId) => telegram(env, "sendMessage", { chat_id: chatId, parse_mode: "HTML", text });
-  // Best effort: the block is already stored, and a retry must not block or notify twice.
   try {
     await send(env.ADMIN_GROUP_ID || env.ADMIN_USER_ID);
   } catch (error) {
-    try {
-      // A closed General topic or an unusable group still reaches the admin privately.
-      if (!env.ADMIN_GROUP_ID || isRetryableError(error)) throw error;
-      if (isGroupUnavailable(error, env)) await alertGroupUnavailable(error, env);
-      await send(env.ADMIN_USER_ID);
-    } catch (fallbackError) {
-      console.log(JSON.stringify({ event: "block_notice_failed", error: sanitizeError(fallbackError) }));
-    }
+    // A closed General topic or an unusable group still reaches the admin privately.
+    if (!env.ADMIN_GROUP_ID || isRetryableError(error)) throw error;
+    if (isGroupUnavailable(error, env)) await alertGroupUnavailable(error, env);
+    await send(env.ADMIN_USER_ID);
   }
+}
+
+async function processAppeal(message, user, env, now) {
+  const reply = (key) => telegram(env, "sendMessage", { chat_id: message.chat.id, text: userText(env, key) });
+  if (!user?.blocked) return reply("appealNotBlocked");
+  // Only keyword blocks can be mistakes; a block the admin chose stays final.
+  if (user.blocked_keyword == null) return reply("appealUnavailable");
+  const reason = /^\/appeal(?:@[A-Za-z0-9_]+)?\s+([\s\S]+)$/i.exec(message.text.trim())?.[1].trim();
+  if (!reason) return reply(user.appeal_at ? "appealAlready" : "appealUsage");
+  // One appeal per block: the claim is a single conditional write, so floods and retries cannot repeat it.
+  const claimed = await env.BOT_DB.prepare(`
+    UPDATE users SET appeal_at = ? WHERE user_id = ? AND blocked = 1 AND blocked_keyword IS NOT NULL AND appeal_at = 0
+  `).bind(now, user.user_id).run();
+  if (Number(claimed.meta?.changes || 0) !== 1) return reply("appealAlready");
+  const language = env.BOT_LANGUAGE;
+  const separator = t(language, "fieldSeparator");
+  try {
+    await notifyAdmin(env, [
+      `<b>${t(language, "appealReceived")}</b>`,
+      `${t(language, "matchedKeyword")}${separator}<code>${escapeHtml(user.blocked_keyword)}</code>`,
+      `${t(language, "blockedAt")}${separator}${escapeHtml(formatDateTime(user.updated_at, env))}`,
+      ...identityLines({ ...message.from, id: user.user_id }, language),
+      `${t(language, "appealReason")}${separator}${escapeHtml(truncate(safeIdentityText(reason), MAX_APPEAL_LENGTH))}`,
+      `${t(language, "unblockHint")}${separator}<code>/unblock ${escapeHtml(user.user_id)}</code>`
+    ].join("\n"));
+  } catch (error) {
+    // Undo the claim so the user can try again once Telegram recovers.
+    await env.BOT_DB.prepare("UPDATE users SET appeal_at = 0 WHERE user_id = ? AND appeal_at = ?")
+      .bind(user.user_id, now).run().catch(() => {});
+    throw error;
+  }
+  await reply("appealSent");
 }
 
 export function formatDateTime(seconds, env) {
@@ -645,14 +708,14 @@ async function updateKeywords(env, messageId, change) {
     const row = await readKeywordSettings(env);
     const current = readKeywordList(row.blocked_keywords);
     // Retried or older commands only report the current list; they never overwrite newer edits.
-    if (row.keywords_message_id >= messageId) return { list: cacheSettings(env, current, row.block_notice).list };
+    if (row.keywords_message_id >= messageId) return { list: cacheSettings(env, current, row).list };
     const next = change(current);
     if (next.error) return next;
     const result = await env.BOT_DB.prepare(`
       UPDATE bot_settings SET blocked_keywords = ?, keywords_message_id = ?
       WHERE id = 1 AND keywords_message_id = ? AND blocked_keywords = ?
     `).bind(JSON.stringify(next.list), messageId, row.keywords_message_id, row.blocked_keywords).run();
-    if (Number(result.meta?.changes || 0) === 1) return { list: cacheSettings(env, next.list, row.block_notice).list };
+    if (Number(result.meta?.changes || 0) === 1) return { list: cacheSettings(env, next.list, row).list };
   }
   throw new RetryableError("關鍵字設定同時被修改，稍後重試");
 }
@@ -708,6 +771,33 @@ async function processBlockNoticeCommand(message, env) {
     text: t(language, notify ? "blockNoticeOn" : "blockNoticeOff") + "\n\n"
       + t(language, env.ADMIN_GROUP_ID ? "blockNoticeTopic" : "blockNoticeDirect") + "\n"
       + t(language, "blockNoticeControls")
+  });
+}
+
+async function processBlockReplyCommand(message, env) {
+  const language = env.BOT_LANGUAGE;
+  const value = /^\/blockreply(?:@[A-Za-z0-9_]+)?\s+([\s\S]+)$/i.exec(message.text.trim())?.[1].trim();
+  let limited = false;
+  if (value) {
+    const reply = /^off$/i.test(value) ? null : value;
+    if (reply && Array.from(reply).length > MAX_BLOCK_REPLY_LENGTH) limited = true;
+    else {
+      // Older or retried commands never overwrite a newer setting.
+      await env.BOT_DB.prepare(`
+        UPDATE bot_settings SET keyword_reply = ?, keyword_reply_message_id = ?
+        WHERE id = 1 AND keyword_reply_message_id < ?
+      `).bind(reply, message.message_id, message.message_id).run();
+    }
+  }
+  const { reply } = value && !limited ? await refreshSettings(env) : await loadSettings(env);
+  await telegram(env, "sendMessage", {
+    chat_id: message.chat.id,
+    text: [
+      limited ? t(language, "blockReplyLimit").replace("{max}", MAX_BLOCK_REPLY_LENGTH) : null,
+      reply ? `${t(language, "blockReplyCurrent")}\n${reply}` : t(language, "blockReplyEmpty"),
+      "",
+      t(language, "blockReplyControls")
+    ].filter((line) => line !== null).join("\n")
   });
 }
 
@@ -930,9 +1020,12 @@ async function handleAdminCommand(command, message, user, env) {
   }
   if (command === "block" || command === "unblock") {
     const blocked = command === "block" ? 1 : 0;
-    await env.BOT_DB.prepare(
-      "UPDATE users SET blocked = ?, blocked_notice_at = 0, updated_at = ? WHERE user_id = ?"
-    ).bind(blocked, Math.floor(Date.now() / 1000), user.user_id).run();
+    // A manual block is final (no appeal); an unblock also exempts the user from keywords.
+    await env.BOT_DB.prepare(`
+      UPDATE users SET blocked = ?, blocked_notice_at = 0, blocked_keyword = NULL, appeal_at = 0,
+        keyword_exempt = CASE WHEN ? = 0 THEN 1 ELSE keyword_exempt END, updated_at = ?
+      WHERE user_id = ?
+    `).bind(blocked, blocked, Math.floor(Date.now() / 1000), user.user_id).run();
     await telegram(env, "sendMessage", {
       ...target,
       text: t(env.BOT_LANGUAGE, blocked ? "blocked" : "unblocked")
@@ -963,7 +1056,8 @@ async function processEditedMessage(message, env) {
   if (isUserEdit) {
     editingUser = await getUser(env.BOT_DB, String(message.from.id));
     if (editingUser?.blocked || editingUser?.erased) return;
-    const keyword = await findBlockedKeyword(message, env);
+    env = { ...env, _userLanguage: editingUser?.language || env.BOT_LANGUAGE || "zh" };
+    const keyword = editingUser?.keyword_exempt ? null : await findBlockedKeyword(message, env);
     if (keyword) return blockByKeyword(message, keyword, env);
   }
   const mapping = await env.BOT_DB.prepare(
@@ -1714,7 +1808,9 @@ async function saveCopiedMappings(env, user, values) {
   let failure;
   for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
-      const results = await env.BOT_DB.batch(values.map((item) => env.BOT_DB.prepare(`
+      // An admin reply reaching the user marks the conversation as real: keywords stop applying to them.
+      const adminReply = String(values[0].targetChatId) === String(user.user_id);
+      const results = await env.BOT_DB.batch([...values.map((item) => env.BOT_DB.prepare(`
         INSERT OR REPLACE INTO message_map(
           source_chat_id, source_message_id, target_chat_id, target_message_id, user_id, created_at
         ) SELECT ?, ?, ?, ?, ?, ? FROM users
@@ -1727,8 +1823,13 @@ async function saveCopiedMappings(env, user, values) {
         item.userId, item.now, user.user_id, user.generation, user.blocked,
         env._updateLease ? 1 : 0, env._updateLease?.id ?? 0, env._updateLease?.token ?? "",
         env._albumLease ? 1 : 0, env._albumLease?.sourceChatId ?? "",
-        env._albumLease?.mediaGroupId ?? "", env._albumLease?.token ?? "")));
-      if (results.some((result) => Number(result.meta?.changes || 0) !== 1)) throw new ObsoleteWorkError();
+        env._albumLease?.mediaGroupId ?? "", env._albumLease?.token ?? "")),
+        ...(adminReply && !user.keyword_exempt ? [env.BOT_DB.prepare(
+          "UPDATE users SET keyword_exempt = 1 WHERE user_id = ? AND keyword_exempt = 0"
+        ).bind(user.user_id)] : [])]);
+      if (results.slice(0, values.length).some((result) => Number(result.meta?.changes || 0) !== 1)) {
+        throw new ObsoleteWorkError();
+      }
       return;
     } catch (error) {
       failure = error;
@@ -1801,13 +1902,15 @@ async function readiness(env) {
         (SELECT forgotten_message_id FROM users LIMIT 1) AS forgotten_message_id,
         (SELECT captcha_verified + captcha_message_id FROM users LIMIT 1) AS contact,
         (SELECT language FROM users WHERE language_message_id >= 0 LIMIT 1) AS user_language,
+        (SELECT keyword_exempt + appeal_at FROM users WHERE blocked_keyword IS NULL LIMIT 1) AS appeal,
         (SELECT lease_token FROM processed_updates LIMIT 1) AS update_lease,
         (SELECT user_generation FROM media_groups LIMIT 1) AS album_generation,
         (SELECT lease_token FROM media_groups LIMIT 1) AS album_lease,
         (SELECT COUNT(*) FROM rate_admissions WHERE 0) AS admissions,
         (SELECT COUNT(*) FROM bot_settings WHERE id = 1 AND blocked_keywords IS NOT NULL
           AND keywords_message_id >= 0 AND block_notice IN (0, 1)
-          AND block_notice_message_id >= 0 AND group_alert_at >= 0) AS keyword_settings
+          AND block_notice_message_id >= 0 AND group_alert_at >= 0
+          AND keyword_reply_message_id >= 0 AND (keyword_reply IS NULL OR keyword_reply <> '')) AS keyword_settings
     `).first();
     if (schema?.keyword_settings !== 1) throw new Error("關鍵字設定遺失");
     return json({ ok: true, service: "telegram-private-relay" });
