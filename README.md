@@ -115,7 +115,6 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 | 管理者私訊 Bot | `/keywords`、`/keywords add 詞1,詞2`、`/keywords del 詞1,詞2`、`/keywords clear` | 查看、加入、移除或清空關鍵字黑名單 |
 | 管理者私訊 Bot | `/blocked`、`/blocknotice`、`/blocknotice on`、`/blocknotice off` | 查看封鎖清單；查看或開關自動封鎖通知 |
 | 管理者私訊 Bot | `/blockreply`、`/blockreply 文字`、`/blockreply off` | 查看、設定或關閉自動封鎖當下給對方的回覆 |
-| 被關鍵字封鎖的使用者 | `/appeal 說明` | 向管理者申訴，每次封鎖限一次 |
 | 管理群組的使用者話題 | `/user`、`/block`、`/unblock`、`/close`、`/help`、`/status` | 查資料、封鎖／解封、關閉話題、查指令／狀態 |
 | 管理者私訊模式，管理者回覆轉來的訊息 | `/user`、`/block`、`/unblock` | 操作該訊息所屬的使用者 |
 
@@ -141,7 +140,7 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 
 黑名單只擋陌生人：管理者回覆過某位使用者（話題或私訊回覆送達對方）之後，或用 `/unblock` 解除過封鎖的使用者，之後的訊息不再比對關鍵字，避免正常對話中提到相同字詞時被誤封。管理者 `/block` 的手動封鎖不受影響。
 
-自動封鎖預設不回覆對方。管理者私訊 `/blockreply 文字` 可設定封鎖當下回給對方的一則訊息（可多行，最多 1000 字，例如嘲諷或說明），`/blockreply off` 改回不回覆；設定保存在 D1。回覆後面一律附上申訴方式；沒設定回覆時，對方 1 小時後再傳訊才會在封鎖提示中看到申訴方式。被關鍵字封鎖的使用者可傳 `/appeal 說明` 申訴，每次封鎖限一次；申訴連同觸發的關鍵字、使用者資料與解除指令，發到自動封鎖通知的同一處（不受 `/blocknotice off` 影響）。管理者手動封鎖的使用者不能申訴。
+自動封鎖預設不回覆對方。管理者私訊 `/blockreply 文字` 可設定封鎖當下回給對方的一則訊息（可多行，最多 1000 字，例如嘲諷或說明），`/blockreply off` 改回不回覆；設定保存在 D1。
 
 升級前套用 `0008_keyword_blocklist.sql`、`0009_block_notice.sql`、`0010_group_fallback.sql` 與 `0011_keyword_exemption.sql`；`0011` 會把已被管理者回覆過的既有使用者設為免比對。原有的算術驗證與 `/captcha` 已移除，舊的 `CAPTCHA_ENABLED` 變數會被忽略；舊資料欄位保留不刪。升級時仍在答題的使用者之後直接轉送，暫存的第一則訊息不再補送。
 
@@ -289,7 +288,6 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 | Bot との個別チャット（管理者） | `/keywords`、`/keywords add 語1,語2`、`/keywords del 語1,語2`、`/keywords clear` | キーワードのブロックリストの表示、追加、削除、全削除 |
 | Bot との個別チャット（管理者） | `/blocked`、`/blocknotice`、`/blocknotice on`、`/blocknotice off` | ブロック一覧の表示、自動ブロック通知の表示と切り替え |
 | Bot との個別チャット（管理者） | `/blockreply`、`/blockreply 文字`、`/blockreply off` | 自動ブロック時に相手へ送る返信の表示・設定・無効化 |
-| キーワードでブロックされたユーザー | `/appeal 説明` | 管理者への異議申し立て（ブロックごとに1回） |
 | 管理グループのユーザートピック | `/user`、`/block`、`/unblock`、`/close`、`/help`、`/status` | 情報表示、ブロック／解除、トピックを閉じる、案内／状況確認 |
 | 管理者個別チャットモードで転送メッセージへの管理者の返信 | `/user`、`/block`、`/unblock` | そのメッセージのユーザーを操作 |
 
@@ -315,7 +313,7 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 
 ブロックリストは見知らぬ相手だけに適用します。管理者が一度返信した（トピックまたは個別チャットの返信が相手に届いた）ユーザーと、`/unblock` で解除したユーザーは、以後キーワードを照合しません。通常の会話で同じ語に触れても誤ってブロックされないためです。管理者の `/block` による手動ブロックは変わりません。
 
-自動ブロック時は既定で相手に返信しません。管理者は個別チャットの `/blockreply 文字` で、ブロック時に一度だけ送る返信（複数行可、最大1000文字。皮肉や説明など）を設定でき、`/blockreply off` で返信しない設定に戻せます。設定は D1 に保存されます。返信の末尾には必ず異議申し立ての方法を付けます。返信を設定していない場合、相手は1時間後に再送したときのブロック通知で申し立て方法を知ります。キーワードでブロックされたユーザーは `/appeal 説明` で異議を申し立てられます（ブロックごとに1回）。申し立ては一致したキーワード、ユーザー情報、解除コマンドとともに自動ブロック通知と同じ場所に届きます（`/blocknotice off` の影響を受けません）。管理者が手動でブロックしたユーザーは申し立てできません。
+自動ブロック時は既定で相手に返信しません。管理者は個別チャットの `/blockreply 文字` で、ブロック時に一度だけ送る返信（複数行可、最大1000文字。皮肉や説明など）を設定でき、`/blockreply off` で返信しない設定に戻せます。設定は D1 に保存されます。
 
 更新前に `0008_keyword_blocklist.sql`、`0009_block_notice.sql`、`0010_group_fallback.sql`、`0011_keyword_exemption.sql` を適用してください。`0011` は管理者がすでに返信したユーザーを照合対象から外します。従来の計算確認と `/captcha` は削除し、古い `CAPTCHA_ENABLED` 変数は無視されます。古いデータ列は残します。更新時に回答待ちだったユーザーはその後そのまま転送され、一時保存された最初のメッセージは自動転送されません。
 
@@ -463,7 +461,6 @@ Users message the bot privately. The admin replies in the matching topic or, in 
 | Admin's private chat with the bot | `/keywords`, `/keywords add word1,word2`, `/keywords del word1,word2`, `/keywords clear` | Show, add to, remove from, or clear the keyword blocklist |
 | Admin's private chat with the bot | `/blocked`, `/blocknotice`, `/blocknotice on`, `/blocknotice off` | Show blocked users; show or toggle auto-block notices |
 | Admin's private chat with the bot | `/blockreply`, `/blockreply text`, `/blockreply off` | Show, set, or turn off the reply sent at the moment of an auto-block |
-| A user blocked by a keyword | `/appeal explanation` | Appeal to the admin, once per block |
 | User topic in the admin group | `/user`, `/block`, `/unblock`, `/close`, `/help`, `/status` | User details, block/unblock, close topic, help/status |
 | Admin private-chat mode: reply to a relayed message | `/user`, `/block`, `/unblock` | Act on the user belonging to that message |
 
@@ -489,7 +486,7 @@ Usage: each warm Worker caches the list in memory for one minute, so normal mess
 
 The blocklist only applies to strangers. Once the admin has replied to a user (a topic or private reply reached them), or has lifted a block with `/unblock`, that user's later messages are no longer checked, so a normal conversation that mentions the same words is not blocked by mistake. Manual blocks with `/block` are unaffected.
 
-By default an auto-blocked user gets no reply. In a private chat the admin can set a reply sent once at the moment of the block with `/blockreply text` (multiple lines, up to 1000 characters; a taunt or an explanation, for example) and turn it off with `/blockreply off`; the setting is stored in D1. The reply always ends with how to appeal. Without a reply, the user learns how to appeal from the blocked notice when writing again after an hour. A user blocked by a keyword can appeal once per block with `/appeal explanation`; the appeal, with the matched keyword, user details, and the unblock command, goes to the same place as auto-block notices (even with `/blocknotice off`). Users the admin blocked manually cannot appeal.
+By default an auto-blocked user gets no reply. In a private chat the admin can set a reply sent once at the moment of the block with `/blockreply text` (multiple lines, up to 1000 characters; a taunt or an explanation, for example) and turn it off with `/blockreply off`; the setting is stored in D1.
 
 Apply `0008_keyword_blocklist.sql`, `0009_block_notice.sql`, `0010_group_fallback.sql`, and `0011_keyword_exemption.sql` before upgrading. `0011` exempts existing users the admin has already replied to. The arithmetic check and `/captcha` were removed, and an old `CAPTCHA_ENABLED` variable is ignored. Old data columns are kept. Users still answering a question when you upgrade are relayed directly afterwards; their staged first message is not replayed.
 

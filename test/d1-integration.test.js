@@ -1656,7 +1656,7 @@ test("命中關鍵字不轉送、不回覆並自動封鎖；未命中照常轉�
   assert.equal((await db.prepare("SELECT COUNT(*) n FROM message_map WHERE user_id = '2'").first()).n, 0);
   Date.now = () => (user.blocked_notice_at + 3601) * 1000;
   await processUpdate({ message: userMessage(33, { text: "一小時後" }) }, env);
-  assert.deepEqual(calls.map((call) => call.payload.text), [`${t("zh", "blockedNotice")}\n\n${t("zh", "appealHint")}`]);
+  assert.deepEqual(calls.map((call) => call.payload.text), [t("zh", "blockedNotice")]);
   await processUpdate({ message: adminMessage(40, "/unblock 2") }, env);
   await processUpdate({ message: userMessage(41, { text: "誤判後再聯絡" }) }, env);
   assert.equal(calls.at(-1).method, "copyMessage");
@@ -2005,11 +2005,11 @@ test("管理者回覆過或手動解封後，該使用者不再比對關鍵字",
   calls.length = 0;
   await processUpdate({ message: other(41, "我說的加群是公司群") }, env);
   assert.ok(calls.some((call) => call.method === "copyMessage"));
-  const row = await db.prepare("SELECT blocked, keyword_exempt, blocked_keyword FROM users WHERE user_id = '3'").first();
-  assert.deepEqual({ ...row }, { blocked: 0, keyword_exempt: 1, blocked_keyword: null });
+  const row = await db.prepare("SELECT blocked, keyword_exempt FROM users WHERE user_id = '3'").first();
+  assert.deepEqual({ ...row }, { blocked: 0, keyword_exempt: 1 });
 }));
 
-test("/blockreply 自訂封鎖當下的回覆並附申訴方式，off 改回不回覆", () => withDatabaseMock(async (db) => {
+test("/blockreply 自訂封鎖當下的回覆，off 改回不回覆", () => withDatabaseMock(async (db) => {
   const env = auditEnv(db), calls = [];
   globalThis.fetch = recordCalls(calls);
   await processUpdate({ message: adminMessage(10, "/keywords add 加群") }, env);
@@ -2023,7 +2023,7 @@ test("/blockreply 自訂封鎖當下的回覆並附申訴方式，off 改回不�
   await processUpdate({ message: userMessage(20, { text: "加群送福利" }) }, env);
   await processUpdate({ message: userMessage(21, { text: "加群加群" }) }, env);
   const toUser = calls.filter((call) => call.payload.chat_id === 2);
-  assert.deepEqual(toUser.map((call) => call.payload.text), [`廣告就免了\n慢走不送\n\n${t("zh", "appealHint")}`]);
+  assert.deepEqual(toUser.map((call) => call.payload.text), ["廣告就免了\n慢走不送"]);
 
   await processUpdate({ message: adminMessage(14, "/blockreply off") }, env);
   assert.ok(calls.at(-1).payload.text.startsWith(t("zh", "blockReplyEmpty")));
@@ -2033,49 +2033,6 @@ test("/blockreply 自訂封鎖當下的回覆並附申訴方式，off 改回不�
   // An older, retried command cannot overwrite the newer setting.
   await processUpdate({ message: adminMessage(12, "/blockreply 舊設定") }, env);
   assert.equal((await db.prepare("SELECT keyword_reply FROM bot_settings").first()).keyword_reply, null);
-}));
-
-test("關鍵字封鎖可用 /appeal 申訴一次，手動封鎖與未封鎖者不能申訴", () => withDatabaseMock(async (db) => {
-  const env = auditEnv(db), calls = [];
-  globalThis.fetch = recordCalls(calls);
-  await processUpdate({ message: adminMessage(10, "/keywords add 加群") }, env);
-  await processUpdate({ message: userMessage(20, { text: "加群" }) }, env);
-  calls.length = 0;
-  await processUpdate({ message: userMessage(21, { text: "/appeal" }) }, env);
-  assert.equal(calls.at(-1).payload.text, t("zh", "appealUsage"));
-  calls.length = 0;
-  await processUpdate({ message: userMessage(22, { text: "/appeal 我是要問 <公司> 的群組" }) }, env);
-  assert.deepEqual(calls.map((call) => call.payload.chat_id), ["-1001", 2]);
-  assert.ok(calls[0].payload.text.startsWith(`<b>${t("zh", "appealReceived")}</b>`));
-  assert.ok(calls[0].payload.text.includes("<code>加群</code>"));
-  assert.ok(calls[0].payload.text.includes("我是要問 &lt;公司&gt; 的群組"));
-  assert.ok(calls[0].payload.text.includes("<code>/unblock 2</code>"));
-  assert.equal(calls[1].payload.text, t("zh", "appealSent"));
-  await processUpdate({ message: userMessage(23, { text: "/appeal 再一次" }) }, env);
-  assert.equal(calls.at(-1).payload.text, t("zh", "appealAlready"));
-  assert.equal(calls.filter((call) => call.payload.chat_id === "-1001").length, 1);
-  // After an appeal, the hourly blocked notice no longer repeats the appeal hint.
-  const user = await db.prepare("SELECT blocked_notice_at FROM users WHERE user_id = '2'").first();
-  Date.now = () => (user.blocked_notice_at + 3601) * 1000;
-  await processUpdate({ message: userMessage(24, { text: "還在嗎" }) }, env);
-  assert.equal(calls.at(-1).payload.text, t("zh", "blockedNotice"));
-
-  const other = (id, text) => userMessage(id, { chat: { id: 3, type: "private" }, from: { id: 3, is_bot: false }, text });
-  await processUpdate({ message: other(30, "/appeal 我沒被封") }, env);
-  assert.equal(calls.at(-1).payload.text, t("zh", "appealNotBlocked"));
-  db.database.exec("INSERT INTO users(user_id, created_at, updated_at, blocked) VALUES ('3', 1, 1, 1)");
-  await processUpdate({ message: other(31, "/appeal 放我出來") }, env);
-  assert.equal(calls.at(-1).payload.text, t("zh", "appealUnavailable"));
-}));
-
-test("申訴送不到管理者時退回申訴資格並交給重試", () => withDatabaseMock(async (db) => {
-  const env = auditEnv(db), calls = [];
-  globalThis.fetch = recordCalls(calls);
-  await processUpdate({ message: adminMessage(10, "/keywords add 加群") }, env);
-  await processUpdate({ message: userMessage(20, { text: "加群" }) }, env);
-  globalThis.fetch = groupDownFetch(calls, "Internal Server Error", 500);
-  await assert.rejects(processUpdate({ message: userMessage(21, { text: "/appeal 誤會" }) }, env));
-  assert.equal((await db.prepare("SELECT appeal_at FROM users WHERE user_id = '2'").first()).appeal_at, 0);
 }));
 
 test("migration 0011 讓已被管理者回覆過的既有使用者免比對", () => {
