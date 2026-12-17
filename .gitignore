@@ -12,3 +12,4 @@ personal/
 *.sqlite3
 *.db
 *.log
+wrangler.ci.jsonc

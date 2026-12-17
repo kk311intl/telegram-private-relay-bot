@@ -103,6 +103,23 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 
 不知道群組 ID 時，先省略 `ADMIN_GROUP_ID` 以管理者私訊模式完成部署及 Webhook 註冊，再由管理者在啟用話題的目標群組傳送 `/setup`，把回覆的 ID 填入 `ADMIN_GROUP_ID` 並儲存部署。Webhook 尚未註冊時，也可在群組傳 `/setup` 後執行 `./tools/Get-TelegramChatIds.ps1`。已有 Webhook 時不要用 `getUpdates` 查 ID。
 
+### 用 GitHub Actions 部署（選用）
+
+首次部署和 Webhook 註冊完成後，可以改由 `.github/workflows/deploy.yml` 部署。每次 push 和 Pull Request 都會跑測試；部署只在 `main` 上執行，而且要先在 `production` environment 核准，核准後才會套用 D1 migration 並部署 Worker。
+
+1. 在倉庫建立 `production` environment，把自己設為 required reviewer，部署分支限定為 `main`。只有一位維護者時，不要勾選 “Prevent self-review”。
+2. 在該 environment 加入 Secrets：
+   - `CLOUDFLARE_API_TOKEN`：只給這個帳戶的 Workers Scripts 和 D1 編輯權限。
+   - `CLOUDFLARE_ACCOUNT_ID`。
+   - `D1_DATABASE_ID`。
+   - 選填 `HEALTH_BASE_URL`：沒用 workers.dev 網址時，用來做部署後檢查。
+3. 選填的 environment Variables：
+   - `WORKER_NAME`、`D1_DATABASE_NAME`：預設跟 `wrangler.jsonc.example` 相同。
+   - `WORKER_VARS`：要由部署寫入的一般變數，JSON 格式，例如 `{"TIME_ZONE":"Asia/Tokyo"}`。沒寫到的變數會保留 Cloudflare 上的值，所以管理者 ID 等設定可以繼續只放在 Cloudflare。
+4. 在倉庫 Variables 加 `CLOUDFLARE_DEPLOY` = `true`，啟用部署 job。
+
+`BOT_TOKEN`、`WEBHOOK_SECRET` 仍是 Cloudflare Secret，不要放進 GitHub。公開倉庫的 Actions 日誌任何人都看得到：部署前，workflow 會先遮蔽 workers.dev 網址再印出日誌；私密值請只放在 Secrets，GitHub 會自動遮蔽。workflow 不會備份 D1；有 migration 時，日誌會先印出套用前的 UTC 時間，必要時可以用 D1 Time Travel 還原到那個時間點。
+
 ### 使用與指令
 
 使用者私訊 Bot；話題模式由管理者在對應話題回覆，管理者私訊模式須直接回覆 Bot 轉來的訊息。支援文字、可複製的一般媒體、相簿，以及文字／媒體說明的編輯同步，不支援替換媒體。
@@ -276,6 +293,23 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 
 グループ ID が不明なら `ADMIN_GROUP_ID` を省略して管理者個別チャットモードでデプロイ・Webhook 登録を済ませ、管理者が対象のトピック付きグループで `/setup` を送ります。返された ID を `ADMIN_GROUP_ID` に設定し、保存・デプロイしてください。Webhook 登録前ならグループで `/setup` を送り、`./tools/Get-TelegramChatIds.ps1` を使う方法もあります。登録済みの場合は ID の確認に `getUpdates` を使わないでください。
 
+### GitHub Actions でのデプロイ（任意）
+
+初回デプロイと Webhook 登録が終わったら、`.github/workflows/deploy.yml` でデプロイできます。push と Pull Request のたびにテストが走ります。デプロイは `main` でのみ実行され、`production` environment で承認されてから D1 migration を適用し、Worker をデプロイします。
+
+1. リポジトリに `production` environment を作り、自分を required reviewer にして、デプロイ対象ブランチを `main` に限定します。メンテナーが一人の場合は “Prevent self-review” をオフにしてください。
+2. その environment に Secrets を追加します：
+   - `CLOUDFLARE_API_TOKEN`：このアカウントの Workers Scripts と D1 の編集権限だけを付けます。
+   - `CLOUDFLARE_ACCOUNT_ID`。
+   - `D1_DATABASE_ID`。
+   - 任意で `HEALTH_BASE_URL`：workers.dev のアドレスを使わない場合のデプロイ後チェック用です。
+3. 任意の environment Variables：
+   - `WORKER_NAME`、`D1_DATABASE_NAME`：既定値は `wrangler.jsonc.example` と同じです。
+   - `WORKER_VARS`：デプロイで書き込む通常の変数を JSON で指定します（例：`{"TIME_ZONE":"Asia/Tokyo"}`）。書かなかった変数は Cloudflare 上の値が残るので、管理者 ID などは Cloudflare だけに置いたままにできます。
+4. リポジトリの Variables に `CLOUDFLARE_DEPLOY` = `true` を追加すると、デプロイ job が有効になります。
+
+`BOT_TOKEN` と `WEBHOOK_SECRET` は引き続き Cloudflare Secret です。GitHub には置かないでください。公開リポジトリの Actions ログは誰でも見られます。workflow はログを出す前に workers.dev のアドレスをマスクします。非公開の値は Secrets にだけ置いてください。GitHub が自動でマスクします。workflow は D1 をバックアップしません。migration がある場合は適用前の UTC 時刻をログに出すので、必要なら D1 Time Travel でその時点に戻せます。
+
 ### 使い方とコマンド
 
 ユーザーは Bot に個別チャットを送ります。管理者は該当トピックで、または管理者個別チャットモードで転送されたメッセージへの返信として返答します。テキスト、コピー可能な通常のメディア、アルバム、テキスト／キャプションの編集同期に対応し、メディアの置換には対応しません。
@@ -448,6 +482,23 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 The last script prompts for the bot Token without displaying it and subscribes to `message` and `edited_message` only. `New-WebhookSecret.ps1` refuses to overwrite an existing secret. If you rotate it, update the Cloudflare Secret and Telegram webhook together.
 
 If you do not know the group ID, omit `ADMIN_GROUP_ID` to complete deployment and webhook registration in admin private-chat mode. Have the admin send `/setup` in the target group with topics enabled, then set the returned ID as `ADMIN_GROUP_ID` and save/deploy. Before webhook registration, you can instead send `/setup` in the group and run `./tools/Get-TelegramChatIds.ps1`. Do not use `getUpdates` to discover IDs when a webhook is already registered.
+
+### Deploying with GitHub Actions (optional)
+
+After the first deployment and Webhook registration, you can deploy with `.github/workflows/deploy.yml`. Tests run on every push and pull request. Deployment runs only on `main`, and only after approval on the `production` environment; then it applies D1 migrations and deploys the Worker.
+
+1. Create a `production` environment in the repository, add yourself as a required reviewer, and limit deployment branches to `main`. With a single maintainer, leave “Prevent self-review” off.
+2. Add these Secrets to that environment:
+   - `CLOUDFLARE_API_TOKEN`: give it edit access to Workers Scripts and D1 for this account only.
+   - `CLOUDFLARE_ACCOUNT_ID`.
+   - `D1_DATABASE_ID`.
+   - Optional `HEALTH_BASE_URL`: used for post-deploy checks if you do not use the workers.dev address.
+3. Optional environment Variables:
+   - `WORKER_NAME`, `D1_DATABASE_NAME`: default to the values in `wrangler.jsonc.example`.
+   - `WORKER_VARS`: plain variables the deploy should write, as JSON, e.g. `{"TIME_ZONE":"Asia/Tokyo"}`. Variables left out keep their Cloudflare values, so settings such as administrator IDs can stay on Cloudflare only.
+4. Add the repository Variable `CLOUDFLARE_DEPLOY` = `true` to enable the deploy job.
+
+`BOT_TOKEN` and `WEBHOOK_SECRET` stay as Cloudflare Secrets; do not put them in GitHub. Actions logs of a public repository are visible to everyone. The workflow masks the workers.dev address before printing deploy logs. Keep private values in Secrets only; GitHub masks them automatically. The workflow does not back up D1. When there are migrations, it first logs the UTC time, so you can restore to that point with D1 Time Travel if needed.
 
 ### Usage and commands
 

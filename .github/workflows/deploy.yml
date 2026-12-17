@@ -1,0 +1,114 @@
+name: Test and deploy
+
+# Tests run on every push and pull request. The deploy job runs only on main,
+# only when the repository variable CLOUDFLARE_DEPLOY is "true", and waits for
+# approval on the "production" environment before it touches D1 or the Worker.
+# Workflow logs of a public repository are public: keep private values in
+# secrets so GitHub masks them, and do not print deployment details.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: "24"
+  PNPM_VERSION: "11.25.0"
+  WRANGLER_SEND_METRICS: "false"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - run: npm install --global "pnpm@${PNPM_VERSION}"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run check
+
+  deploy:
+    needs: test
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.CLOUDFLARE_DEPLOY == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: production
+    concurrency:
+      group: production-deploy
+      cancel-in-progress: false
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CONFIG: wrangler.ci.jsonc
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - run: npm install --global "pnpm@${PNPM_VERSION}"
+      - run: pnpm install --frozen-lockfile
+
+      - name: Render Wrangler config
+        env:
+          D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID }}
+          D1_DATABASE_NAME: ${{ vars.D1_DATABASE_NAME }}
+          WORKER_NAME: ${{ vars.WORKER_NAME }}
+          WORKER_VARS: ${{ vars.WORKER_VARS }}
+        run: |
+          test -n "$CLOUDFLARE_API_TOKEN" || { echo "::error::CLOUDFLARE_API_TOKEN is missing"; exit 1; }
+          test -n "$CLOUDFLARE_ACCOUNT_ID" || { echo "::error::CLOUDFLARE_ACCOUNT_ID is missing"; exit 1; }
+          node tools/render-wrangler-config.mjs "$CONFIG"
+
+      - name: Apply D1 migrations
+        run: |
+          # D1 Time Travel can restore to this moment if a migration goes wrong.
+          echo "Before migrations (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          ./node_modules/.bin/wrangler d1 migrations apply BOT_DB --remote --config "$CONFIG"
+
+      - name: Deploy Worker
+        run: |
+          set +e
+          ./node_modules/.bin/wrangler deploy --keep-vars --config "$CONFIG" > deploy.log 2>&1
+          status=$?
+          set -e
+          # Mask the workers.dev address before anything is printed.
+          url="$(grep -oE 'https://[A-Za-z0-9.-]+\.workers\.dev' deploy.log | head -n 1 || true)"
+          if [ -n "$url" ]; then
+            echo "::add-mask::$url"
+            echo "::add-mask::${url#https://}"
+            echo "WORKER_URL=$url" >> "$GITHUB_ENV"
+          fi
+          cat deploy.log
+          rm -f deploy.log
+          exit "$status"
+
+      - name: Check endpoints
+        env:
+          HEALTH_BASE_URL: ${{ secrets.HEALTH_BASE_URL }}
+        run: |
+          base="${HEALTH_BASE_URL:-$WORKER_URL}"
+          test -n "$base" || { echo "::error::No Worker URL found; set the HEALTH_BASE_URL secret"; exit 1; }
+          base="${base%/}"
+          check() {
+            code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 "$@")"
+            echo "$code"
+          }
+          for attempt in 1 2 3 4 5; do
+            health="$(check "$base/health")"
+            [ "$health" = "200" ] && break
+            sleep 5
+          done
+          ready="$(check "$base/ready")"
+          webhook="$(check -X POST -H 'content-type: application/json' --data '{}' "$base/webhook")"
+          echo "/health $health, /ready $ready, /webhook without secret $webhook"
+          [ "$health" = "200" ] && [ "$ready" = "200" ] && [ "$webhook" = "403" ]
