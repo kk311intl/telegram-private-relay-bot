@@ -30,7 +30,7 @@ Version: v1.6.0 · License: [GPL-3.0-only](LICENSE)
 
 - Node.js 24 以上、pnpm、Cloudflare 帳號和 Telegram Bot Token；Windows 腳本另需 PowerShell 7。本機測試使用 [--test-isolation](https://nodejs.org/api/cli.html#--test-isolationmode) 與 `node:sqlite`。
 - 話題模式需要啟用話題的超級群組，Bot 須有傳送訊息及管理話題權限。
-- `tools/*.ps1` 使用 Windows DPAPI 儲存本機加密憑證，只能由同一 Windows 使用者環境解密，不能當作跨機可攜的憑證。其他系統可直接使用 Wrangler 並自行安全管理 Token。
+- `tools/*.ps1` 使用 Windows DPAPI 儲存本機加密憑證，只能由同一 Windows 使用者環境解密，不能當作跨機可攜的憑證。其他系統可直接使用 Wrangler 並自行安全管理 Token；首次部署完成後，也可以改用下方的 GitHub Actions 部署，不需要 Windows。
 
 ### 部署
 
@@ -220,7 +220,7 @@ Telegram の個別チャットを管理者へ転送し、Bot を通して返信�
 
 - Node.js 24 以降、pnpm、Cloudflare アカウント、Telegram Bot Token。Windows のスクリプトには PowerShell 7 も必要です。ローカルテストは [--test-isolation](https://nodejs.org/api/cli.html#--test-isolationmode) と `node:sqlite` を使います。
 - トピックを使う場合はトピックを有効にしたスーパーグループと、Bot の送信・トピック管理権限。
-- `tools/*.ps1` は Windows DPAPI で認証情報を暗号化し、元の Windows ユーザー環境でのみ復号できます。他の PC にそのまま持ち運べる認証情報ではありません。他の OS では Wrangler を直接使い、Token を安全に管理してください。
+- `tools/*.ps1` は Windows DPAPI で認証情報を暗号化し、元の Windows ユーザー環境でのみ復号できます。他の PC にそのまま持ち運べる認証情報ではありません。他の OS では Wrangler を直接使い、Token を安全に管理してください。初回デプロイ後は、下記の GitHub Actions でもデプロイでき、Windows は不要です。
 
 ### デプロイ
 
@@ -410,7 +410,7 @@ Give the repository link and this prompt to an AI coding assistant that can read
 
 - Node.js 24 or newer, pnpm, a Cloudflare account, and a Telegram Bot Token; the Windows scripts also need PowerShell 7. Local tests use [--test-isolation](https://nodejs.org/api/cli.html#--test-isolationmode) and `node:sqlite`.
 - Topic mode requires a supergroup with topics enabled and permission for the bot to send messages and manage topics.
-- `tools/*.ps1` encrypt credentials with Windows DPAPI for the original Windows user environment; these files are not portable credentials for another machine. On other systems, use Wrangler directly and manage the token securely.
+- `tools/*.ps1` encrypt credentials with Windows DPAPI for the original Windows user environment; these files are not portable credentials for another machine. On other systems, use Wrangler directly and manage the token securely. After the first deployment, you can also deploy with GitHub Actions (below), which needs no Windows machine.
 
 ### Deploy
 
