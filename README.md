@@ -124,7 +124,7 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 
 使用者私訊 Bot；話題模式由管理者在對應話題回覆，管理者私訊模式須直接回覆 Bot 轉來的訊息。支援文字、可複製的一般媒體、相簿，以及文字／媒體說明的編輯同步，不支援替換媒體。
 
-唯一的指令是 `/start`，其他操作都用按鈕。傳其他指令也只會開啟同一個選單，不會轉送給對方。`/start` 依傳送的位置顯示：
+除了解除封鎖用 `/unblock USER_ID`，其他操作都從 `/start` 的按鈕進行。傳其他指令也只會開啟同一個選單，不會轉送給對方。`/start` 依傳送的位置顯示：
 
 | 位置 | 顯示內容 |
 |---|---|
@@ -134,7 +134,7 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 | 管理者私訊中，回覆 Bot 轉來的訊息 | 該使用者的資訊與封鎖按鈕 |
 
 - **封鎖與關閉話題**：按鈕在每個話題開頭的使用者資訊下方；私訊模式則在每位使用者的資訊下方。較早開的話題沒有按鈕時，開啟一次管理選單，就會替最近 10 個未封鎖的話題補上。封鎖要再按一次確認。
-- **解除封鎖**：在封鎖清單點對方的名字，或點封鎖通知上的按鈕。
+- **解除封鎖**：在封鎖清單點一下對方的 `/unblock USER_ID` 即可複製，再於私訊或管理群組任一處傳送；也可點封鎖通知上的按鈕。這個指令不列在輸入框旁的選單。
 - **開關類設定**：通知、訊息類型、AI 與門檻直接點按鈕切換。
 - **需要打字的設定**：關鍵字、正則與回覆文字，點按鈕後 Bot 會傳一則提示，**回覆那則提示**輸入內容即可，一小時內有效。
 
@@ -331,7 +331,7 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 
 ユーザーは Bot に個別チャットを送ります。管理者は該当トピックで、または管理者個別チャットモードで転送されたメッセージへの返信として返答します。テキスト、コピー可能な通常のメディア、アルバム、テキスト／キャプションの編集同期に対応し、メディアの置換には対応しません。
 
-コマンドは `/start` だけで、ほかの操作はすべてボタンで行います。ほかのコマンドを送っても同じメニューが開くだけで、相手には転送しません。`/start` は送った場所に合わせて表示します。
+ブロック解除の `/unblock USER_ID` を除き、操作はすべて `/start` のボタンから行います。ほかのコマンドを送っても同じメニューが開くだけで、相手には転送しません。`/start` は送った場所に合わせて表示します。
 
 | 場所 | 表示内容 |
 |---|---|
@@ -341,7 +341,7 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 | 管理者の個別チャットで、転送されたメッセージへの返信 | そのユーザーの情報とブロックボタン |
 
 - **ブロックとトピックを閉じる**：ボタンは各トピック先頭のユーザー情報の下にあります。個別チャットモードでは各ユーザー情報の下にあります。以前のトピックにボタンがない場合は、管理メニューを一度開くと、ブロックしていない直近10件に追加します。ブロックは確認のためもう一度押します。
-- **ブロック解除**：ブロック一覧で相手の名前を押すか、ブロック通知のボタンを押します。
+- **ブロック解除**：ブロック一覧で相手の `/unblock USER_ID` をタップしてコピーし、個別チャットか管理グループのどこかで送ります。ブロック通知のボタンも使えます。このコマンドは入力欄横のメニューには表示しません。
 - **切り替え式の設定**：通知、メッセージの種類、AI としきい値はボタンで切り替えます。
 - **入力が必要な設定**：キーワード、正規表現、返信文は、ボタンを押すと Bot が案内を送るので、**その案内に返信**して入力します。1時間以内に返信してください。
 
@@ -538,7 +538,7 @@ After the first deployment and Webhook registration, you can deploy with `.githu
 
 Users message the bot privately. The admin replies in the matching topic or, in admin private-chat mode, as a reply to the relayed message. Text, ordinary copyable media, albums, and text/caption edit syncing are supported; media replacement is not.
 
-`/start` is the only command; everything else is a button. Any other command just opens the same menu and is never relayed. What `/start` shows depends on where it is sent:
+Apart from `/unblock USER_ID`, everything is done with the buttons from `/start`. Any other command just opens the same menu and is never relayed. What `/start` shows depends on where it is sent:
 
 | Where | What appears |
 |---|---|
@@ -548,7 +548,7 @@ Users message the bot privately. The admin replies in the matching topic or, in 
 | Admin's private chat, as a reply to a relayed message | That user's card with a block button |
 
 - **Block and close**: the buttons are under the user card at the top of each topic, or under each user card in private-chat mode. If an older topic has none, open the admin menu once; it adds them to the 10 most recent topics of unblocked users. Blocking asks for a second tap.
-- **Unblock**: tap the person's name in the blocked list, or the button on the block notice.
+- **Unblock**: in the blocked list, tap the person's `/unblock USER_ID` to copy it, then send it in private chat or anywhere in the admin group; or tap the button on the block notice. This command is not listed in the menu next to the input box.
 - **Switches**: notices, message types, the AI check, and its threshold change with a tap.
 - **Settings you type**: for keywords, regex rules, and reply texts, the bot sends a prompt after you tap the button; **reply to that prompt** with the value within an hour.
 

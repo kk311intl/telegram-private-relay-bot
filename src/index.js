@@ -13,7 +13,7 @@ const SETTINGS_CACHE_MS = 60_000;
 const MAX_KEYWORDS = 100;
 const MAX_KEYWORD_LENGTH = 30;
 const WORD_CHAR = /[\p{Script=Latin}\p{Nd}_]/u;
-const BLOCKED_PAGE_SIZE = 8;
+const BLOCKED_PAGE_SIZE = 15;
 const TOPIC_CARD_REFRESH_LIMIT = 10;
 const INPUT_WINDOW_SECONDS = 3600;
 const AI_THRESHOLD_CHOICES = [65, 75, 85, 95];
@@ -186,13 +186,24 @@ async function processMessage(message, env) {
 }
 
 async function processAdminPrivateMessage(message, env) {
+  if (parseCommand(message.text) === "unblock") return processUnblockCommand(message, env);
   if (parseCommand(message.text) && (!message.reply_to_message || promptedAction(message, env))) return openAdminMenu(message, env);
   if (await processAdminInput(message, env)) return;
   // In topic mode, replies to messages relayed here while the admin group was unavailable still reach that user.
   return processDirectAdminReply(message, env, env.ADMIN_GROUP_ID ? "topicRequired" : "replyRequired");
 }
 
-// /start is the only command; any other one opens the same menu instead of failing.
+// Unlisted in the command menu on purpose; the blocked list shows it ready to copy.
+async function processUnblockCommand(message, env) {
+  const userId = /^\/unblock(?:@[A-Za-z0-9_]+)?\s+(\d+)\s*$/i.exec(message.text.trim())?.[1];
+  if (!userId) return sendPanel(env, message, "blocked");
+  const changed = await unblockUser(env, userId);
+  await telegram(env, "sendMessage", {
+    ...replyTarget(message), text: t(env.BOT_LANGUAGE, changed ? "unblocked" : "notBlocked")
+  });
+}
+
+// Any command other than /start and /unblock opens the same menu instead of failing.
 async function openAdminMenu(message, env) {
   await configureAdminMenu(env);
   await sendPanel(env, message, "main");
@@ -1068,17 +1079,13 @@ async function processAdminCallback(query, env) {
   if (chatId !== String(env.ADMIN_USER_ID) && (!env.ADMIN_GROUP_ID || chatId !== String(env.ADMIN_GROUP_ID))) return answer();
   let toast;
   try {
-    const [kind, action, value, page] = query.data.split(":");
+    const [kind, action, value] = query.data.split(":");
     const place = { chat_id: query.message.chat.id, message_id: query.message.message_id };
     const showPanel = async (name, number) => {
       if (!Object.hasOwn(PANEL_BACK, name)) return;
       await editIgnoringUnchanged(env, "editMessageText", { ...place, ...await buildPanel(name, env, Number(number) || 0) });
     };
-    if (kind === "u" && action === "drop") {
-      await unblockUser(env, value);
-      await showPanel("blocked", page);
-      toast = t(language, "unblocked");
-    } else if (kind === "u") toast = await runUserButton(action, value, place, env);
+    if (kind === "u") toast = await runUserButton(action, value, place, env);
     else if (kind === "i" && Object.hasOwn(INPUT_PANELS, action)) await sendPrompt(env, query.message, action);
     else if (kind === "m") await showPanel(action, value);
     else if (kind === "s") await showPanel(await runSettingButton(action, value, env));
@@ -1176,19 +1183,16 @@ async function buildBlockedPage(env, requestedPage) {
     SELECT user_id, username, first_name, last_name, updated_at, blocked_keyword FROM users
     WHERE blocked = 1 ORDER BY updated_at DESC, user_id LIMIT ? OFFSET ?
   `).bind(BLOCKED_PAGE_SIZE, page * BLOCKED_PAGE_SIZE).all()).results || [];
-  const lines = [], buttons = [], rows = [];
-  users.forEach((row, index) => {
-    const number = page * BLOCKED_PAGE_SIZE + index + 1;
+  const rows = [];
+  const lines = users.map((row, index) => {
     const name = truncate(safeIdentityText([row.first_name, row.last_name].filter(Boolean).join(" ")), 32);
     const reason = readBlockReason(row.blocked_keyword);
     if (typeof reason?.detail === "string") reason.detail = truncate(reason.detail, 40);
-    lines.push(`${number}. ` + [`<code>${escapeHtml(row.user_id)}</code>`, escapeHtml(name) || t(language, "notProvided"),
+    return `${page * BLOCKED_PAGE_SIZE + index + 1}. ` + [`<code>/unblock ${escapeHtml(row.user_id)}</code>`, escapeHtml(name) || t(language, "notProvided"),
       row.username ? `@${escapeHtml(safeIdentityText(row.username))}` : null,
       escapeHtml(formatDateTime(row.updated_at, env).slice(0, 16)),
-      reason ? blockReasonLine(reason, language) : null].filter(Boolean).join(" · "));
-    buttons.push({ text: `🔓 ${number}. ${truncate(name || row.user_id, 16)}`, callback_data: `u:drop:${row.user_id}:${page}` });
+      reason ? blockReasonLine(reason, language) : null].filter(Boolean).join(" · ");
   });
-  for (let index = 0; index < buttons.length; index += 2) rows.push(buttons.slice(index, index + 2));
   if (pages > 1) {
     rows.push([
       ...(page > 0 ? [{ text: `⬅️ ${t(language, "previous")}`, callback_data: `m:blocked:${page - 1}` }] : []),
@@ -1301,6 +1305,7 @@ function buildDirectUserStatus(user, language) {
 
 async function processAdminTopicMessage(message, env) {
   if (String(message.from?.id) !== String(env.ADMIN_USER_ID)) return;
+  if (parseCommand(message.text) === "unblock") return processUnblockCommand(message, env);
   if (parseCommand(message.text)) {
     const user = message.message_thread_id && message.is_topic_message !== false
       ? await getUserByTopic(env.BOT_DB, message.message_thread_id) : null;

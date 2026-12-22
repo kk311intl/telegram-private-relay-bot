@@ -168,6 +168,8 @@ async function eraseAuditUser(db, messageId, userId = "2", now = Math.floor(Date
   ]);
 }
 
+// Settings buttons are ordered by the millisecond they are tapped.
+const nextTick = () => new Promise((resolve) => setTimeout(resolve, 2));
 const lastText = (calls) => calls.filter((call) => call.payload.text && call.method !== "answerCallbackQuery").at(-1).payload.text;
 
 // The admin's reply to one of the bot's prompts.
@@ -1628,7 +1630,7 @@ test("命中關鍵字不轉送、不回覆並自動封鎖；未命中照常轉�
   Date.now = () => (user.blocked_notice_at + 3601) * 1000;
   await processUpdate({ message: userMessage(33, { text: "一小時後" }) }, env);
   assert.deepEqual(calls.map((call) => call.payload.text), [t("zh", "blockedNotice")]);
-  await processUpdate({ callback_query: adminTap("u:drop:2:0") }, env);
+  await processUpdate({ message: adminMessage(60, "/unblock 2") }, env);
   await processUpdate({ message: userMessage(41, { text: "誤判後再聯絡" }) }, env);
   assert.equal(calls.at(-1).method, "copyMessage");
 }));
@@ -1818,13 +1820,12 @@ test("通知可用按鈕關閉並保留；關閉後仍封鎖；通知失敗不�
   const env = auditEnv(db), calls = [];
   globalThis.fetch = recordCalls(calls);
   await processUpdate({ message: adminInput(12, "keywords_add", "加群") }, env);
-  await processUpdate({ callback_query: adminTap("s:notice:0") }, env);
+  await nextTick(); await processUpdate({ callback_query: adminTap("s:notice:0") }, env);
   calls.length = 0;
   await processUpdate({ message: userMessage(20, { text: "加群" }) }, env);
   assert.deepEqual(calls, []);
   assert.equal(await isBlocked(db), 1);
-  await new Promise((resolve) => setTimeout(resolve, 2));
-  await processUpdate({ callback_query: adminTap("s:notice:1") }, env);
+  await nextTick(); await processUpdate({ callback_query: adminTap("s:notice:1") }, env);
   assert.equal((await db.prepare("SELECT block_notice FROM bot_settings").first()).block_notice, 1);
   globalThis.fetch = async () => telegramResponse(false, 403, "Forbidden: bot is not a member");
   const response = await worker.fetch(auditRequest(9300, userMessage(30, {
@@ -1857,7 +1858,7 @@ test("清空名單；封鎖清單依時間列出封鎖者並可解除", () => wi
   await processUpdate({ callback_query: adminTap("m:blocked") }, env);
   assert.equal(lastText(calls), t("zh", "blockedListEmpty"));
   await processUpdate({ message: adminInput(11, "keywords_add", "甲,乙") }, env);
-  await processUpdate({ callback_query: adminTap("s:keywords_clear:1") }, env);
+  await nextTick(); await processUpdate({ callback_query: adminTap("s:keywords_clear:1") }, env);
   assert.deepEqual(await storedKeywords(db), []);
   assert.ok(lastText(calls).startsWith(t("zh", "keywordsEmpty")));
   db.database.exec(`INSERT INTO users(user_id,username,first_name,blocked,created_at,updated_at) VALUES
@@ -1867,8 +1868,8 @@ test("清空名單；封鎖清單依時間列出封鎖者並可解除", () => wi
   assert.equal(list.parse_mode, "HTML");
   assert.deepEqual(list.text.split("\n"), [
     `${t("zh", "blockedList")}：2`, "",
-    `1. <code>6</code> · ${t("zh", "notProvided")} · 2027-01-15 08:00`,
-    "2. <code>5</code> · 舊&lt;封鎖&gt; · @old_one · 2023-11-14 22:13", "",
+    `1. <code>/unblock 6</code> · ${t("zh", "notProvided")} · 2027-01-15 08:00`,
+    "2. <code>/unblock 5</code> · 舊&lt;封鎖&gt; · @old_one · 2023-11-14 22:13", "",
     t("zh", "blockedListHint")
   ]);
 }));
@@ -2013,7 +2014,7 @@ test("管理者回覆過或手動解封後，該使用者不再比對關鍵字",
   const other = (id, text) => userMessage(id, { chat: { id: 3, type: "private" }, from: { id: 3, is_bot: false }, text });
   await processUpdate({ message: other(40, "加群") }, env);
   assert.equal((await db.prepare("SELECT blocked FROM users WHERE user_id = '3'").first()).blocked, 1);
-  await processUpdate({ callback_query: adminTap("u:drop:3:0") }, env);
+  await processUpdate({ message: adminMessage(60, "/unblock 3") }, env);
   calls.length = 0;
   await processUpdate({ message: other(41, "我說的加群是公司群") }, env);
   assert.ok(calls.some((call) => call.method === "copyMessage"));
@@ -2037,7 +2038,7 @@ test("自訂封鎖當下的回覆，可關閉改回不回覆", () => withDatabas
   const toUser = calls.filter((call) => call.payload.chat_id === 2);
   assert.deepEqual(toUser.map((call) => call.payload.text), ["廣告就免了\n慢走不送"]);
 
-  await processUpdate({ callback_query: adminTap("s:reply:0") }, env);
+  await nextTick(); await processUpdate({ callback_query: adminTap("s:reply:0") }, env);
   assert.ok(lastText(calls).startsWith(t("zh", "blockReplyEmpty")));
   calls.length = 0;
   await processUpdate({ message: userMessage(30, { chat: { id: 3, type: "private" }, from: { id: 3, is_bot: false }, text: "加群" }) }, env);
@@ -2086,16 +2087,14 @@ test("投票、待辦清單、帶按鈕的訊息與聯絡人名片預設直接�
     const env = { ...auditEnv(db), MESSAGE_INTERVAL_SECONDS: "0" }, calls = [];
     globalThis.fetch = recordCalls(calls);
     for (const type of ["contact", "poll"]) {
-      await processUpdate({ callback_query: adminTap(`s:type_${type}:0`) }, env);
-      await new Promise((resolve) => setTimeout(resolve, 2));
+      await nextTick(); await processUpdate({ callback_query: adminTap(`s:type_${type}:0`) }, env);
     }
     assert.deepEqual(calls.filter((call) => call.method === "editMessageText").at(-1).payload.reply_markup.inline_keyboard.flat().map((item) => item.text.slice(0, 1)),
       ["⬜", "✅", "✅", "⬜", "↩"]);
     await processUpdate({ message: userMessage(20, cases[3][1]) }, env);
     assert.notEqual(await isBlocked(db), 1);
     for (const type of ["contact", "poll"]) {
-      await processUpdate({ callback_query: adminTap(`s:type_${type}:1`) }, env);
-      await new Promise((resolve) => setTimeout(resolve, 2));
+      await nextTick(); await processUpdate({ callback_query: adminTap(`s:type_${type}:1`) }, env);
     }
     assert.deepEqual(JSON.parse((await db.prepare("SELECT blocked_types FROM bot_settings").first()).blocked_types),
       ["poll", "checklist", "buttons", "contact"]);
@@ -2122,7 +2121,7 @@ test("正則驗證語法與上限，命中變形字也會封鎖，可依編號�
   assert.ok(lastText(calls).includes(`${t("zh", "matchedPattern")}：<code>加\\s*[v微薇]</code>`));
   await processUpdate({ message: adminInput(13, "patterns_del", "1") }, env);
   assert.deepEqual(await stored(), ["u\\s*s\\s*d\\s*t"]);
-  await processUpdate({ callback_query: adminTap("s:patterns_clear:1") }, env);
+  await nextTick(); await processUpdate({ callback_query: adminTap("s:patterns_clear:1") }, env);
   assert.deepEqual(await stored(), []);
   for (let i = 0; i < 31; i++) await processUpdate({ message: adminInput(20 + i, "patterns_add", `w${i}`, { date: Math.floor(Date.now() / 1000) + 5 }) }, env);
   assert.equal((await stored()).length, 30);
@@ -2160,14 +2159,14 @@ test("AI 判定達門檻才封鎖；低於門檻、失敗、關閉、回覆過�
   await withDatabaseMock(async (db) => {
     const { env, runs } = aiEnv(db, '{"is_spam": true, "confidence": 0.9}'), calls = [];
     globalThis.fetch = recordCalls(calls);
-    await processUpdate({ callback_query: adminTap("s:threshold:95") }, env);
+    await nextTick(); await processUpdate({ callback_query: adminTap("s:threshold:95") }, env);
     assert.ok(lastText(calls).includes(t("zh", "aiOn").replace("{threshold}", 95)));
     await processUpdate({ message: userMessage(20, { text: "你好" }) }, env);
     assert.notEqual(await isBlocked(db), 1);
-    await processUpdate({ callback_query: adminTap("s:ai:0") }, env);
+    await nextTick(); await processUpdate({ callback_query: adminTap("s:ai:0") }, env);
     runs.length = 0;
     await processUpdate({ message: userMessage(21, { text: "還在嗎" }) }, env);
-    await processUpdate({ callback_query: adminTap("s:ai:1") }, env);
+    await nextTick(); await processUpdate({ callback_query: adminTap("s:ai:1") }, env);
     db.database.exec("UPDATE users SET keyword_exempt = 1 WHERE user_id = '2'");
     await processUpdate({ message: userMessage(22, { text: "回覆後的訊息" }) }, env);
     await processUpdate({ message: userMessage(23, { sticker: {} }) }, env);
@@ -2215,7 +2214,7 @@ test("已有話題的使用者之後被自動封鎖時刪除話題；手動封�
   assert.ok(calls[2].payload.text.startsWith(t("zh", "blockedTopicRemoved")));
   assert.ok(calls[2].payload.text.includes("@manual_user"));
   assert.equal(await isBlocked(db, "3"), 1);
-  await processUpdate({ callback_query: adminTap("s:manual_reply:0") }, env);
+  await nextTick(); await processUpdate({ callback_query: adminTap("s:manual_reply:0") }, env);
   assert.equal((await db.prepare("SELECT manual_block_reply FROM bot_settings").first()).manual_block_reply, null);
 }));
 
@@ -2231,7 +2230,7 @@ test("封鎖原因存入 D1 並列在封鎖清單；解封後清除，舊封鎖�
   await processUpdate({ message: adminInput(10, "keywords_add", "博彩<b>") }, env);
   await processUpdate({ message: userMessage(20, { text: "推博彩<b>" }) }, env);
   assert.ok((await listed(11)).includes(`${t("zh", "matchedKeyword")}：<code>博彩&lt;b&gt;</code>`));
-  await processUpdate({ callback_query: adminTap("u:drop:2:0") }, env);
+  await processUpdate({ message: adminMessage(60, "/unblock 2") }, env);
   assert.equal((await db.prepare("SELECT blocked_keyword FROM users WHERE user_id = '2'").first()).blocked_keyword, null);
 
   await processUpdate({ message: userMessage(30, { chat: { id: 5, type: "private" }, from: { id: 5, is_bot: false, first_name: "AI" }, text: "你好" }) }, env);
@@ -2241,8 +2240,8 @@ test("封鎖原因存入 D1 並列在封鎖清單；解封後清除，舊封鎖�
   await processUpdate({ callback_query: groupTap("u:block:6") }, env);
   db.database.exec("INSERT INTO users(user_id,first_name,blocked,created_at,updated_at) VALUES ('7','舊封鎖',1,1,1)");
   const text = await listed(14);
-  assert.ok(text.split("\n").find((line) => line.includes("<code>6</code>")).endsWith(t("zh", "blockedManually")));
-  assert.ok(text.split("\n").some((line) => line.includes("<code>7</code>") && line.includes("舊封鎖")));
+  assert.ok(text.split("\n").find((line) => line.includes("<code>/unblock 6</code>")).endsWith(t("zh", "blockedManually")));
+  assert.ok(text.split("\n").some((line) => line.includes("<code>/unblock 7</code>") && line.includes("舊封鎖")));
 }));
 
 test("輸入依送出時間排序：update_id 變小仍生效，較舊的重送不覆蓋", () => withDatabaseMock(async (db) => {
@@ -2349,16 +2348,15 @@ test("設定按鈕寫入目標狀態，重複點擊結果相同，可再切換�
   const env = { ...auditEnv(db), AI: { run: async () => ({ response: "" }) } }, calls = [];
   globalThis.fetch = recordCalls(calls);
   const setting = () => db.prepare("SELECT block_notice, ai_filter, ai_threshold, blocked_types FROM bot_settings").first();
-  for (let tap = 0; tap < 2; tap += 1) await processUpdate({ callback_query: groupTap("s:notice:0") }, env);
-  await processUpdate({ callback_query: groupTap("s:threshold:85") }, env);
+  for (let tap = 0; tap < 2; tap += 1) { await nextTick(); await processUpdate({ callback_query: groupTap("s:notice:0") }, env); }
+  await nextTick(); await processUpdate({ callback_query: groupTap("s:threshold:85") }, env);
   assert.ok(calls.filter((call) => call.method === "editMessageText").at(-1).payload
     .reply_markup.inline_keyboard.flat().some((item) => item.text === "✅ 85%"));
-  await processUpdate({ callback_query: groupTap("s:type_contact:0") }, env);
-  await processUpdate({ callback_query: groupTap("s:threshold:12") }, env);
+  await nextTick(); await processUpdate({ callback_query: groupTap("s:type_contact:0") }, env);
+  await nextTick(); await processUpdate({ callback_query: groupTap("s:threshold:12") }, env);
   let row = await setting();
   assert.deepEqual([row.block_notice, row.ai_threshold, JSON.parse(row.blocked_types)], [0, 85, ["poll", "checklist", "buttons"]]);
-  await new Promise((resolve) => setTimeout(resolve, 2));
-  await processUpdate({ callback_query: groupTap("s:notice:1") }, env);
+  await nextTick(); await processUpdate({ callback_query: groupTap("s:notice:1") }, env);
   assert.equal((await setting()).block_notice, 1);
 }));
 
@@ -2427,23 +2425,33 @@ test("管理選單會替還開著的舊話題補上資訊卡按鈕，失敗不�
   assert.deepEqual(buttonData(edits[0]), ["u:ask:2", "u:close:2"]);
 }));
 
-test("封鎖清單分頁並可直接解除；解除後留在原頁或退回最後一頁", () => withDatabaseMock(async (db) => {
+test("封鎖清單分頁並附可複製的 /unblock；私訊、General 與話題都能解除，其他人不行，且不列入選單", () => withDatabaseMock(async (db) => {
   const calls = [], env = auditEnv(db);
   globalThis.fetch = recordCalls(calls);
   const insert = db.database.prepare("INSERT INTO users(user_id,first_name,blocked,created_at,updated_at) VALUES (?,?,1,1,?)");
-  for (let id = 10; id < 19; id += 1) insert.run(String(id), `人${id}`, 100 - id);
+  for (let id = 10; id < 26; id += 1) insert.run(String(id), `人${id}`, 100 - id);
   const panel = () => calls.filter((call) => call.method === "editMessageText").at(-1).payload;
   await processUpdate({ callback_query: groupTap("m:blocked") }, env);
-  assert.deepEqual(buttonData(panel()).slice(-3), ["noop", "m:blocked:1", "m:main"]);
+  assert.deepEqual(buttonData(panel()), ["noop", "m:blocked:1", "m:main"]);
   await processUpdate({ callback_query: groupTap("m:blocked:1") }, env);
-  assert.ok(panel().text.includes("9. <code>18</code> · 人18"));
-  assert.deepEqual(buttonData(panel()), ["u:drop:18:1", "m:blocked:0", "noop", "m:main"]);
-  await processUpdate({ callback_query: groupTap("u:drop:18:1") }, env);
-  assert.equal(await isBlocked(db, "18"), 0);
-  assert.equal(calls.at(-1).payload.text, t("zh", "unblocked"));
-  assert.equal(buttonData(panel()).filter((data) => data.startsWith("u:drop:")).length, 8);
-}));
+  assert.ok(panel().text.includes("16. <code>/unblock 25</code> · 人25"));
+  assert.deepEqual(buttonData(panel()), ["m:blocked:0", "noop", "m:main"]);
 
+  await processUpdate({ message: groupMessage(30, "/unblock 25", { from: { id: 9, is_bot: false } }) }, env);
+  assert.equal(await isBlocked(db, "25"), 1);
+  for (const [message, id] of [[adminMessage(31, "/unblock 25"), "25"], [groupMessage(32, "/unblock 24"), "24"], [adminTopicMessage(33, "/unblock 23", 72), "23"]]) {
+    await processUpdate({ message }, env);
+    assert.equal(await isBlocked(db, id), 0);
+    assert.deepEqual([calls.at(-1).payload.chat_id, calls.at(-1).payload.message_thread_id, calls.at(-1).payload.text],
+      [message.chat.id, message.message_thread_id, t("zh", "unblocked")]);
+  }
+  await processUpdate({ message: adminMessage(34, "/unblock 25") }, env);
+  assert.equal(calls.at(-1).payload.text, t("zh", "notBlocked"));
+  await processUpdate({ message: adminMessage(35, "/unblock") }, env);
+  assert.ok(calls.at(-1).payload.text.startsWith(t("zh", "blockedList")));
+  await processUpdate({ message: adminMessage(36, "/start") }, env);
+  assert.ok(calls.filter((call) => call.method === "setMyCommands").every((call) => call.payload.commands.every((item) => item.command === "start")));
+}));
 test("對方編輯訊息但轉送副本已不存在時仍回報錯誤，不當成按鈕重試略過", () => withDatabaseMock(async (db) => {
   seedAuditUser(db);
   db.database.exec("INSERT INTO message_map VALUES ('2',90,'-1001',700,'2',1); UPDATE users SET keyword_exempt = 1");

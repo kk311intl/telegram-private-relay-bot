@@ -49,7 +49,7 @@ test("三種部署語言的文字鍵一致，程式用到的都存在，且不�
   assert.deepEqual(ja, zh);
   assert.deepEqual(en, zh);
   for (const [, key] of code.matchAll(/(?:\bt\([\w.]+, |\bsay\(|userText\(env, )"(\w+)"/g)) assert.ok(zh.includes(key), key);
-  assert.deepEqual([...texts.matchAll(/(?<![\w<*])\/([a-z]+)/g)].map((match) => match[1]).filter((name) => name !== "start"), []);
+  assert.deepEqual([...texts.matchAll(/(?<![\w<*])\/([a-z]+)/g)].map((match) => match[1]).filter((name) => !["start", "unblock"].includes(name)), []);
   assert.equal(t(undefined, "welcome"), t("zh", "welcome"));
 });
 
