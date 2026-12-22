@@ -22,9 +22,9 @@ Version: v1.8.0 · License: [GPL-3.0-only](LICENSE)
 >
 > 遵守下方公開內容規則。Token 僅透過本機安全輸入或 Secret 欄位處理，不放入聊天、輸出或 Git；私有資料留在受 Git 忽略的位置。未經我要求，不覆寫既有設定、重建資源、輪替憑證、刪除還原備份、改寫程式、推送 GitHub 或建立 Release／tag。
 >
-> 一般訊息直接轉送，不設驗證；垃圾訊息用關鍵字黑名單處理。升級時先套用所有待執行的資料庫遷移，並用測試帳號確認 `/start` 顯示歡迎與語言按鈕、歡迎訊息的按鈕可切換並保存三語偏好、一般訊息直接轉送；再由管理者 `/keywords add` 加入測試詞，確認含該詞的訊息不轉送且自動封鎖，最後 `/unblock` 測試帳號並 `/keywords del` 刪除測試詞。
+> 一般訊息直接轉送，不設驗證；垃圾訊息用關鍵字黑名單處理。升級時先套用所有待執行的資料庫遷移，並用測試帳號確認 `/start` 顯示歡迎與語言按鈕、歡迎訊息的按鈕可切換並保存三語偏好、一般訊息直接轉送；再由管理者在「過濾設定 → 關鍵字」加入測試詞，確認含該詞的訊息不轉送且自動封鎖，最後在封鎖清單解除測試帳號並移除測試詞。
 >
-> 最後檢查 `/health`、`/ready`、Webhook 和安全探針，指導我用非管理者帳號完成私訊往返測試。管理者私訊 `/start` 設定選單，再用 `/status` 確認。遇到阻礙時說明原因及下一個操作，不把未驗證項目當作完成。交付 Bot 連結、Worker 網址、模式、語言、驗證結果與憑證保管位置，不顯示秘密值。
+> 最後檢查 `/health`、`/ready`、Webhook 和安全探針，指導我用非管理者帳號完成私訊往返測試。管理者私訊 `/start` 開啟選單，再點「處理狀態」確認。遇到阻礙時說明原因及下一個操作，不把未驗證項目當作完成。交付 Bot 連結、Worker 網址、模式、語言、驗證結果與憑證保管位置，不顯示秘密值。
 
 ### 準備
 
@@ -46,7 +46,7 @@ if (-not (Test-Path -LiteralPath wrangler.jsonc)) {
 
 先在 `wrangler.jsonc` 設定自己的 Worker 名稱、D1 名稱及 `vars.BOT_LANGUAGE`（`zh`、`ja` 或 `en`，預設 `zh`）。這是管理端及尚未選擇語言的使用者所用語言；使用者可在同一 Bot 內自行切換三語，不會改變管理端語言，也不會翻譯聊天內容。
 
-新 Bot 尚未註冊 Webhook 時，先用自己的 Telegram 帳號私訊該 Bot 傳送 `/id`，再執行 `./tools/Get-TelegramUserId.ps1` 取得並確認自己的數字 `ADMIN_USER_ID`。腳本隱藏輸入 Bot Token、不保存它；若顯示多個候選 ID，請確認哪個帳號是自己。已有 Webhook 的部署則從現有設定取得 ID，不要用 [getUpdates](https://core.telegram.org/bots/api#getupdates)。
+新 Bot 尚未註冊 Webhook 時，先用自己的 Telegram 帳號私訊該 Bot 傳送 `/start`，再執行 `./tools/Get-TelegramUserId.ps1` 取得並確認自己的數字 `ADMIN_USER_ID`。腳本隱藏輸入 Bot Token、不保存它；若顯示多個候選 ID，請確認哪個帳號是自己。已有 Webhook 的部署則從現有設定取得 ID，不要用 [getUpdates](https://core.telegram.org/bots/api#getupdates)。
 
 ```powershell
 if (-not (Test-Path -LiteralPath private-credentials/cloudflare-token.dpapi)) {
@@ -82,7 +82,7 @@ Cloudflare API Token 需要該帳戶的 Workers Scripts Edit 和 D1 Edit 權限�
 | `RATE_LIMIT_MESSAGE` | Text，可選 | 覆蓋傳送過快提示 |
 | `UNSUPPORTED_MESSAGE` | Text，可選 | 覆蓋訊息無法轉送提示 |
 | `MESSAGE_INTERVAL_SECONDS` | Text，可選 | 一般訊息間隔，預設 2 秒，範圍 0–60 |
-| `TIME_ZONE` | Text，可選 | 自動封鎖通知與 `/blocked` 的時區，IANA 名稱如 `Asia/Taipei`，預設 `UTC` |
+| `TIME_ZONE` | Text，可選 | 自動封鎖通知與封鎖清單的時區，IANA 名稱如 `Asia/Taipei`，預設 `UTC` |
 
 未設定的提示訊息使用對應語言的預設翻譯；自訂文字只覆蓋部署語言，最多 4096 字元，其他語言仍使用內建翻譯。[清理排程](https://developers.cloudflare.com/workers/configuration/cron-triggers/)在 `triggers.crons` 調整，採 UTC；範例 `17 3 * * *` 是每日 03:17 UTC，不是使用者本機時間。關閉排程也會停用定期清理。
 
@@ -101,7 +101,7 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 
 最後一個腳本會隱藏輸入 Bot Token，並訂閱 `message`、`edited_message` 和語言按鈕所需的 `callback_query`。已有 Secret 時，`New-WebhookSecret.ps1` 會拒絕覆寫；若要輪替，須同步更新 Cloudflare Secret 和 Telegram Webhook。
 
-不知道群組 ID 時，先省略 `ADMIN_GROUP_ID` 以管理者私訊模式完成部署及 Webhook 註冊，再由管理者在啟用話題的目標群組傳送 `/setup`，把回覆的 ID 填入 `ADMIN_GROUP_ID` 並儲存部署。Webhook 尚未註冊時，也可在群組傳 `/setup` 後執行 `./tools/Get-TelegramChatIds.ps1`。已有 Webhook 時不要用 `getUpdates` 查 ID。
+不知道群組 ID 時，先省略 `ADMIN_GROUP_ID` 以管理者私訊模式完成部署及 Webhook 註冊，再由管理者在啟用話題的目標群組傳送 `/start`，把回覆的 ID 填入 `ADMIN_GROUP_ID` 並儲存部署。Webhook 尚未註冊時，也可在群組傳 `/start` 後執行 `./tools/Get-TelegramChatIds.ps1`。已有 Webhook 時不要用 `getUpdates` 查 ID。
 
 ### 用 GitHub Actions 部署（選用）
 
@@ -120,73 +120,69 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 
 `BOT_TOKEN`、`WEBHOOK_SECRET` 仍是 Cloudflare Secret，不要放進 GitHub。公開倉庫的 Actions 日誌任何人都看得到：部署前，workflow 會先遮蔽 workers.dev 網址再印出日誌；私密值請只放在 Secrets，GitHub 會自動遮蔽。workflow 不會備份 D1；有 migration 時，日誌會先印出套用前的 UTC 時間，必要時可以用 D1 Time Travel 還原到那個時間點。
 
-### 使用與指令
+### 使用方式
 
 使用者私訊 Bot；話題模式由管理者在對應話題回覆，管理者私訊模式須直接回覆 Bot 轉來的訊息。支援文字、可複製的一般媒體、相簿，以及文字／媒體說明的編輯同步，不支援替換媒體。
 
-| 使用位置 | 指令 | 用途 |
-|---|---|---|
-| 使用者私訊 Bot | `/start`、`/help`、`/id` | 歡迎訊息、使用說明、自己的 User ID |
-| 管理者私訊 Bot 或管理群組 | `/start`、`/help`、`/status` | 開啟按鈕選單、查指令、查近 24 小時處理狀態與 Webhook 待處理數 |
-| 管理者私訊 Bot 或管理群組 | `/unblock USER_ID` | 依 ID 解封，適用於自動封鎖或已無話題的使用者 |
-| 管理者私訊 Bot 或管理群組 | `/keywords`、`/keywords add 詞1,詞2`、`/keywords del 詞1,詞2`、`/keywords clear` | 查看、加入、移除或清空關鍵字黑名單 |
-| 管理者私訊 Bot 或管理群組 | `/blocked`、`/blocknotice`、`/blocknotice on`、`/blocknotice off` | 查看封鎖清單；查看或開關自動封鎖通知 |
-| 管理者私訊 Bot 或管理群組 | `/filters`、`/regex`、`/blocktypes`、`/ai` | 查看所有反垃圾設定；管理正則規則、直接封鎖的訊息類型與 AI 判斷 |
-| 管理者私訊 Bot 或管理群組 | `/blockreply`、`/blockreply 文字`、`/blockreply off`、`/blockreply manual 文字`、`/blockreply manual off` | 查看、設定或關閉自動封鎖與手動封鎖當下給對方的回覆 |
-| 管理群組的使用者話題 | `/start`、`/user`、`/block`、`/unblock`、`/close`、`/help`、`/status` | 顯示該使用者的按鈕、查資料、封鎖（並刪除話題）／解封、關閉話題、查指令／狀態 |
-| 管理者私訊模式，管理者回覆轉來的訊息 | `/user`、`/block`、`/unblock` | 操作該訊息所屬的使用者 |
+唯一的指令是 `/start`，其他操作都用按鈕。傳其他指令也只會開啟同一個選單，不會轉送給對方。`/start` 依傳送的位置顯示：
 
-`/start` 依傳送的位置顯示對應的按鈕：
+| 位置 | 顯示內容 |
+|---|---|
+| 使用者私訊 Bot | 歡迎訊息與語言按鈕 |
+| 管理者私訊 Bot，或管理群組的 General | 管理選單：過濾設定、封鎖清單、處理狀態、使用說明 |
+| 管理群組的使用者話題 | 使用者資訊，下方是封鎖與關閉話題按鈕 |
+| 管理者私訊中，回覆 Bot 轉來的訊息 | 該使用者的資訊與封鎖按鈕 |
 
-- **私訊或 General**：管理選單，可開啟過濾設定、封鎖清單、處理狀態與指令說明。開關、訊息類型與 AI 門檻直接點按鈕切換；關鍵字、正則與回覆文字要用指令輸入。
-- **使用者的話題**：封鎖、關閉話題、查看資料。新話題的資料卡會自動附上；舊話題傳一次 `/start` 就會出現。
-- **私訊模式**：每位使用者的資訊標頭附封鎖與資料按鈕。
+- **封鎖與關閉話題**：按鈕在每個話題開頭的使用者資訊下方；私訊模式則在每位使用者的資訊下方。較早開的話題沒有按鈕時，開啟一次管理選單，就會替最近 10 個未封鎖的話題補上。封鎖要再按一次確認。
+- **解除封鎖**：在封鎖清單點對方的名字，或點封鎖通知上的按鈕。
+- **開關類設定**：通知、訊息類型、AI 與門檻直接點按鈕切換。
+- **需要打字的設定**：關鍵字、正則與回覆文字，點按鈕後 Bot 會傳一則提示，**回覆那則提示**輸入內容即可，一小時內有效。
 
-封鎖要再按一次確認。封鎖通知附解除封鎖按鈕。按鈕只有管理者能操作。
+按鈕與輸入只接受管理者操作。
 
-管理權限只認 `ADMIN_USER_ID`。管理者在私訊或管理群組傳送 `/start`，會更新預設使用者選單及本人可見的管理選單（只列 `/start` 一個入口，其他指令仍可直接輸入），並為一般 HTTPS Webhook 補訂閱 `callback_query`；自訂憑證的 Webhook 須自行更新訂閱。選單不會在每則訊息重設。
+管理權限只認 `ADMIN_USER_ID`。管理者在私訊或管理群組傳送 `/start`，會更新預設使用者選單及本人可見的管理選單（只有 `/start`），並為一般 HTTPS Webhook 補訂閱 `callback_query`；自訂憑證的 Webhook 須自行更新訂閱。選單不會在每則訊息重設。
 
 話題模式的群組無法使用時（Bot 被移出、被禁言或失去權限、群組關閉話題功能或已不存在），使用者訊息與相簿會改轉到管理者私訊，附上使用者資料；對方不會收到錯誤提示。管理者在私訊回覆或編輯這些轉來的訊息即可送回，並私訊收到「群組無法使用」與原因，每小時最多一則。自動封鎖通知發不到 General 時也改發私訊。群組修復後，新訊息自動回到話題，無須切換設定。單一話題被關閉或刪除仍照原方式重開或重建；Telegram 暫時錯誤交給重試，不改走私訊。
 
-一般用戶的指令選單只顯示 `/start`，歡迎訊息下的按鈕可選中文、English、日本語；偏好會保存。每次 `/start` 也更新本人選單，移除舊項目；`/help` 與 `/id` 仍可直接輸入。未選語言時沿用部署預設，不依 Telegram 語言自動切換。正常聊天重用既有使用者查詢，不多讀寫 D1；只在選語言時保存偏好。升級前套用 `0007_user_language.sql`。開啟歡迎訊息時會自動確認按鈕訂閱，每個暖 Worker 只檢查一次；管理者 `/start` 更新預設選單及管理選單。
+一般用戶的指令選單只顯示 `/start`，歡迎訊息下的按鈕可選中文、English、日本語；偏好會保存。每次 `/start` 也更新本人選單，移除舊項目。未選語言時沿用部署預設，不依 Telegram 語言自動切換。正常聊天重用既有使用者查詢，不多讀寫 D1；只在選語言時保存偏好。升級前套用 `0007_user_language.sql`。開啟歡迎訊息時會自動確認按鈕訂閱，每個暖 Worker 只檢查一次；管理者 `/start` 更新預設選單及管理選單。
 
-`/close` 只關閉話題，不封鎖使用者；新訊息會優先重開原話題，找不到話題才另建。要停止接收訊息請用 `/block`。管理者回覆失效對照、舊話題或錯誤位置時會收到「未送出」提示；話題無法發送提示時改私訊管理者。
+關閉話題不會封鎖使用者；新訊息會優先重開原話題，找不到話題才另建。要停止接收訊息請用封鎖。管理者回覆失效對照、舊話題或錯誤位置時會收到「未送出」提示；話題無法發送提示時改私訊管理者。
 
-`/status` 排除查詢本身，並顯示最近成功轉送距今多久及近 24 小時最近異常的簡短原因。這些資訊只在手動查詢時從既有紀錄讀取，不新增輪詢、資料表或排程；轉送時間以仍保留的對照為準。
+處理狀態顯示近 24 小時的處理數與 Webhook 待處理數，排除查詢本身，並顯示最近成功轉送距今多久及近 24 小時最近異常的簡短原因。這些資訊只在手動查詢時從既有紀錄讀取，不新增輪詢、資料表或排程；轉送時間以仍保留的對照為準。
 
 ### 關鍵字黑名單
 
-一般使用者直接傳訊即可，沒有驗證或答題。使用者的文字、媒體說明、隱藏在文字下的連結、訊息按鈕、顯示名稱或轉貼來源含黑名單中任一關鍵字時，Bot 不轉送，並自動封鎖該使用者（預設不回覆，可用 `/blockreply` 設定）。比對不分大小寫與全半形，忽略不可見字元；英文與數字須整個單字相符（`ad` 不會命中 `address`），中日文沒有詞的邊界，出現即算，太短的中文詞可能誤擋。封鎖後 1 小時內不回應，之後沿用一般封鎖提示；誤判時用 `/unblock USER_ID` 解除。使用者把已轉送的訊息編輯成含關鍵字時，同樣不同步並封鎖。相簿逐則判斷，觸發封鎖後其餘項目不再轉送，已送出的不撤回。
+一般使用者直接傳訊即可，沒有驗證或答題。使用者的文字、媒體說明、隱藏在文字下的連結、訊息按鈕、顯示名稱或轉貼來源含黑名單中任一關鍵字時，Bot 不轉送，並自動封鎖該使用者（預設不回覆，可在「封鎖回覆」設定）。比對不分大小寫與全半形，忽略不可見字元；英文與數字須整個單字相符（`ad` 不會命中 `address`），中日文沒有詞的邊界，出現即算，太短的中文詞可能誤擋。封鎖後 1 小時內不回應，之後沿用一般封鎖提示；誤判時在封鎖清單解除。使用者把已轉送的訊息編輯成含關鍵字時，同樣不同步並封鎖。相簿逐則判斷，觸發封鎖後其餘項目不再轉送，已送出的不撤回。
 
-管理者私訊 Bot 傳 `/keywords` 查看名單，`/keywords add 詞1,詞2` 一次加入多個（英文逗號分隔，也接受全形逗號），`/keywords del 詞1,詞2` 移除，`/keywords clear` 清空。最多 100 個、每個 30 字以內，重複的自動略過。名單保存在 D1，修改無須重新部署。
+在「過濾設定 → 關鍵字」查看、加入、移除或清空名單；加入與移除可一次輸入多個，用逗號分隔（半形、全形都可以）。最多 100 個、每個 30 字以內，重複的自動略過。名單保存在 D1，修改無須重新部署。
 
-每次自動封鎖會發一則通知，列出觸發的關鍵字、時間、名稱、使用者名稱、User ID 及解除指令；話題模式發到管理群組的 General，私訊模式發給管理者。同一人只在被封鎖的那一次通知，不轉送原訊息內容。管理者私訊 `/blocknotice off` 關閉、`/blocknotice on` 開啟，設定保存在 D1；關閉通知不影響自動封鎖。通知發送失敗只記錄日誌，不影響封鎖。`/blocked` 依時間列出最近 30 位封鎖中的使用者與封鎖原因（關鍵字、正則、訊息類型、AI 信心度或手動封鎖；舊版封鎖的沒有原因）。時間依 `TIME_ZONE` 顯示，未設定則為 UTC。
+每次自動封鎖會發一則通知，列出觸發的關鍵字、時間、名稱、使用者名稱、User ID，並附解除封鎖按鈕；話題模式發到管理群組的 General，私訊模式發給管理者。同一人只在被封鎖的那一次通知，不轉送原訊息內容。可在過濾設定開關，設定保存在 D1；關閉通知不影響自動封鎖。通知發送失敗只記錄日誌，不影響封鎖。封鎖清單由新到舊分頁列出所有封鎖中的使用者與封鎖原因（關鍵字、正則、訊息類型、AI 信心度或手動封鎖；舊版封鎖的沒有原因）。時間依 `TIME_ZONE` 顯示，未設定則為 UTC。
 
-用量：名單在每個暖 Worker 的記憶體快取 1 分鐘，正常訊息最多每分鐘多讀一筆設定；比對新增的欄位只在記憶體內進行，不增加 D1 用量。處理修改指令的 Worker 立即生效，其他 Worker 最遲 1 分鐘。命中時只寫入一筆封鎖並發一則通知，不建立話題或對照。沒有新增依賴、服務或排程；每個 Webhook 的既有去重寫入仍會消耗額度，這不是抗流量攻擊服務。
+用量：名單在每個暖 Worker 的記憶體快取 1 分鐘，正常訊息最多每分鐘多讀一筆設定；比對新增的欄位只在記憶體內進行，不增加 D1 用量。處理修改的 Worker 立即生效，其他 Worker 最遲 1 分鐘。命中時只寫入一筆封鎖並發一則通知，不建立話題或對照。沒有新增依賴、服務或排程；每個 Webhook 的既有去重寫入仍會消耗額度，這不是抗流量攻擊服務。
 
-黑名單只擋陌生人：管理者回覆過某位使用者（話題或私訊回覆送達對方）之後，或用 `/unblock` 解除過封鎖的使用者，之後的訊息不再比對關鍵字，避免正常對話中提到相同字詞時被誤封。管理者 `/block` 的手動封鎖不受影響。
+黑名單只擋陌生人：管理者回覆過某位使用者（話題或私訊回覆送達對方）之後，或解除過封鎖的使用者，之後的訊息不再比對關鍵字，避免正常對話中提到相同字詞時被誤封。手動封鎖不受影響。
 
-自動封鎖預設不回覆對方。管理者私訊 `/blockreply 文字` 可設定封鎖當下回給對方的一則訊息（可多行，最多 1000 字，例如嘲諷或說明），`/blockreply off` 改回不回覆；設定保存在 D1。
+封鎖預設不回覆對方。在「過濾設定 → 封鎖回覆」可分別設定自動封鎖與手動封鎖當下回給對方的一則訊息（可多行，最多 1000 字，例如嘲諷或說明），也可關閉；設定保存在 D1。
 
 ### 其他反垃圾規則
 
 以下規則和關鍵字一樣，只檢查管理者還沒回覆過、也沒解封過的使用者。命中時不轉送、自動封鎖，並發同樣的封鎖通知，通知會寫出觸發原因。
 
-- **直接封鎖的訊息類型**：投票／測驗（`poll`）、待辦清單（`checklist`）、帶按鈕的訊息（`buttons`，通常經由其他 Bot 發出）、聯絡人名片（`contact`），預設全部開啟。用 `/blocktypes` 查看，`/blocktypes off contact` 關閉，`/blocktypes on all` 全部開啟；可用逗號列多個。
-- **正則規則**：`/regex add 規則` 一次加一條（JavaScript 正則語法，最多 30 條、每條 200 字），`/regex del 編號或規則` 移除，`/regex clear` 清空。比對範圍和關鍵字相同，比對前已轉小寫、統一全半形並去除不可見字元，適合抓拆字或變形，例如 `加\s*[v微薇]`。規則只由管理者設定；過於複雜的正則可能拖慢處理。
-- **AI 判斷**：上述規則都沒命中時，把陌生人的文字或說明連同顯示名稱交給 [Workers AI](https://developers.cloudflare.com/workers-ai/)（`@cf/meta/llama-3.1-8b-instruct-fast`）判斷，信心度達門檻（預設 65%）就封鎖。用 `/ai on`、`/ai off` 開關，`/ai threshold 80` 調整門檻（50–99）。Wrangler 設定須綁定 `"ai": { "binding": "AI" }`（範例已包含），沒綁定時自動停用。逾時、錯誤或免費額度用完時照常轉送；編輯過的訊息不再判斷。小模型可能誤判，誤封時用 `/unblock USER_ID` 解除。訊息內容會送到 Cloudflare 的 Workers AI 處理，用量計入 Workers AI 的每日免費額度。
+- **直接封鎖的訊息類型**：投票／測驗（`poll`）、待辦清單（`checklist`）、帶按鈕的訊息（`buttons`，通常經由其他 Bot 發出）、聯絡人名片（`contact`），預設全部開啟，點按鈕切換。
+- **正則規則**：一次加一條（JavaScript 正則語法，最多 30 條、每條 200 字），依清單編號移除，也可全部清空。比對範圍和關鍵字相同，比對前已轉小寫、統一全半形並去除不可見字元，適合抓拆字或變形，例如 `加\s*[v微薇]`。規則只由管理者設定；過於複雜的正則可能拖慢處理。
+- **AI 判斷**：上述規則都沒命中時，把陌生人的文字或說明連同顯示名稱交給 [Workers AI](https://developers.cloudflare.com/workers-ai/)（`@cf/meta/llama-3.1-8b-instruct-fast`）判斷，信心度達門檻（預設 65%）就封鎖。用按鈕開關，門檻可選 65%、75%、85%、95%。Wrangler 設定須綁定 `"ai": { "binding": "AI" }`（範例已包含），沒綁定時自動停用。逾時、錯誤或免費額度用完時照常轉送；編輯過的訊息不再判斷。小模型可能誤判，誤封時在封鎖清單解除。訊息內容會送到 Cloudflare 的 Workers AI 處理，用量計入 Workers AI 的每日免費額度。
 
-任何封鎖（自動封鎖或話題內的 `/block`）都會刪除該使用者的話題；手動封鎖的確認改發到 General。已封鎖的人若還留著話題，在話題內再傳一次 `/block` 即可刪除。解封後對方再傳訊息，會開新的話題。手動封鎖也可以設定給對方的回覆：`/blockreply manual 文字`，用 `/blockreply manual off` 關閉；自動封鎖的回覆仍用 `/blockreply 文字` 設定。
+任何封鎖（自動或手動）都會刪除該使用者的話題；手動封鎖的確認改發到 General。解封後對方再傳訊息，會開新的話題。
 
-所有設定指令（`/filters`、`/keywords`、`/regex`、`/blocktypes`、`/ai`、`/blocked`、`/blocknotice`、`/blockreply`、`/unblock USER_ID`）都能在管理者私訊，或管理群組任一處（含 General）使用，回覆會出現在下指令的位置。`/filters` 用按鈕列出所有反垃圾設定。規則與類型檢查都在記憶體內進行，不增加 D1 用量。
+規則與類型檢查都在記憶體內進行，不增加 D1 用量。
 
-升級前套用 `0008_keyword_blocklist.sql`、`0009_block_notice.sql`、`0010_group_fallback.sql`、`0011_keyword_exemption.sql` 與 `0012_spam_filters.sql`；`0012` 預設開啟四種訊息類型的封鎖與 AI 判斷；`0011` 會把已被管理者回覆過的既有使用者設為免比對。原有的算術驗證與 `/captcha` 已移除，舊的 `CAPTCHA_ENABLED` 變數會被忽略；舊資料欄位保留不刪。升級時仍在答題的使用者之後直接轉送，暫存的第一則訊息不再補送。
+升級前套用 `0008_keyword_blocklist.sql`、`0009_block_notice.sql`、`0010_group_fallback.sql`、`0011_keyword_exemption.sql` 與 `0012_spam_filters.sql`；`0012` 預設開啟四種訊息類型的封鎖與 AI 判斷；`0011` 會把已被管理者回覆過的既有使用者設為免比對。原有的算術驗證已移除，舊的 `CAPTCHA_ENABLED` 變數會被忽略；舊資料欄位保留不刪。升級時仍在答題的使用者之後直接轉送，暫存的第一則訊息不再補送。
 
 ### 資料與限制
 
 D1 保存路由所需的 User ID、顯示名稱／使用者名稱、話題／訊息 ID、語言偏好與處理狀態，不保存訊息文字或媒體本體。開啟 AI 判斷時，陌生人的文字會送到 Cloudflare Workers AI 判斷，同樣不寫入 D1。管理端會看到使用者基本資料，這不是匿名服務；話題也不是獨立閱讀權限，管理群組只應加入可信任成員。
 
-儲存資料由部署者管理；Bot 不提供使用者自行清除資料的指令。Telegram 兩端已有的聊天訊息與既有備份需另行管理。封鎖狀態保留至管理者解除；`/status` 不能替代真人收發測試。
+儲存資料由部署者管理；Bot 不提供使用者自行清除資料的功能。Telegram 兩端已有的聊天訊息與既有備份需另行管理。封鎖狀態保留至管理者解除；處理狀態不能替代真人收發測試。
 
 超過 30 天的轉送對照會在下一次排程清理刪除；對照過期後，舊訊息編輯及管理者私訊模式的回覆可能無法路由。若 Telegram 已轉送卻沒有返回結果，重試仍可能重複送達；先核對兩端再決定重送。保存對照失敗時會重試保存，再嘗試撤回副本；兩者都失敗則停止自動重送並提示發送者。
 
@@ -205,7 +201,7 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 
 - `/ready` 回傳 503：核對必填設定、`BOT_DB` 綁定及 資料庫遷移，不要刪除資料庫來修復。
 - Webhook 回傳 403：核對 Cloudflare 與 Telegram 使用同一個 `WEBHOOK_SECRET`，不要直接重產 Secret。
-- 收不到訊息或選單不完整：查看 `/status` 與 Webhook 錯誤，確認管理者／群組 ID、Bot 群組權限與回覆位置；管理者再私訊 `/start` 更新選單。
+- 收不到訊息或選單不完整：查看處理狀態與 Webhook 錯誤，確認管理者／群組 ID、Bot 群組權限與回覆位置；管理者再私訊 `/start` 更新選單。
 
 ### 公開內容邊界
 
@@ -233,9 +229,9 @@ Telegram の個別チャットを管理者へ転送し、Bot を通して返信�
 >
 > 下の公開ルールを守り、Token はローカルの安全な入力か Secret 欄だけで扱い、チャット・出力・Git に含めないでください。私有データは Git の対象外に置きます。依頼なしに既存設定の上書き、リソースの再作成、認証情報の更新、復旧用バックアップの削除、コード変更、GitHub への push、Release／tag の作成をしないでください。
 >
-> 通常のメッセージは確認なしで転送し、迷惑メッセージはキーワードのブロックリストで扱ってください。未適用のデータベース移行を先に適用し、テストアカウントで `/start` の案内と言語ボタン、歓迎メッセージのボタンによる3言語の選択と保存、通常メッセージの転送を試してください。その後、管理者の `/keywords add` でテスト用の語を追加し、その語を含むメッセージが転送されず自動ブロックされることを確認し、最後にテストアカウントを `/unblock` して `/keywords del` で語を削除してください。
+> 通常のメッセージは確認なしで転送し、迷惑メッセージはキーワードのブロックリストで扱ってください。未適用のデータベース移行を先に適用し、テストアカウントで `/start` の案内と言語ボタン、歓迎メッセージのボタンによる3言語の選択と保存、通常メッセージの転送を試してください。その後、管理者が「フィルター設定 → キーワード」でテスト用の語を追加し、その語を含むメッセージが転送されず自動ブロックされることを確認し、最後にブロック一覧でテストアカウントを解除して語を削除してください。
 >
-> 最後に `/health`、`/ready`、Webhook、安全なプローブを確認し、管理者以外のアカウントで送信と返信を試せるよう案内してください。管理者には Bot との個別チャットで `/start` と `/status` を使ってもらい。止まったら理由と次の操作を説明し、未確認の項目を完了扱いにしないでください。Bot のリンク、Worker URL、モード、言語、検証結果、認証情報の保管場所をまとめ、秘密の値は表示しないでください。
+> 最後に `/health`、`/ready`、Webhook、安全なプローブを確認し、管理者以外のアカウントで送信と返信を試せるよう案内してください。管理者には Bot との個別チャットで `/start` を送ってもらい、「処理状況」を確認してください。止まったら理由と次の操作を説明し、未確認の項目を完了扱いにしないでください。Bot のリンク、Worker URL、モード、言語、検証結果、認証情報の保管場所をまとめ、秘密の値は表示しないでください。
 
 ### 必要なもの
 
@@ -257,7 +253,7 @@ if (-not (Test-Path -LiteralPath wrangler.jsonc)) {
 
 `wrangler.jsonc` に自分の Worker 名、D1 名、`vars.BOT_LANGUAGE`（`zh`、`ja`、`en`。既定は `zh`）を設定します。管理側と未選択ユーザーの言語です。ユーザーは同じ Bot 内で3言語を選べます。管理側の言語や会話の本文は変更しません。
 
-新しい Bot で Webhook を登録する前に、自分の Telegram アカウントから Bot に `/id` を個別チャットし、`./tools/Get-TelegramUserId.ps1` を実行して自分の数字の `ADMIN_USER_ID` を確認します。Bot Token の入力は非表示で、保存されません。候補が複数ある場合は自分のアカウントを確認してください。すでに Webhook がある場合は既存の設定から ID を取得し、[getUpdates](https://core.telegram.org/bots/api#getupdates) は使用しません。
+新しい Bot で Webhook を登録する前に、自分の Telegram アカウントから Bot に `/start` を個別チャットし、`./tools/Get-TelegramUserId.ps1` を実行して自分の数字の `ADMIN_USER_ID` を確認します。Bot Token の入力は非表示で、保存されません。候補が複数ある場合は自分のアカウントを確認してください。すでに Webhook がある場合は既存の設定から ID を取得し、[getUpdates](https://core.telegram.org/bots/api#getupdates) は使用しません。
 
 ```powershell
 if (-not (Test-Path -LiteralPath private-credentials/cloudflare-token.dpapi)) {
@@ -293,7 +289,7 @@ Cloudflare Worker の Variables and Secrets に次を設定します。
 | `RATE_LIMIT_MESSAGE` | Text、省略可 | 送信頻度の案内を上書き |
 | `UNSUPPORTED_MESSAGE` | Text、省略可 | 転送できないメッセージの案内を上書き |
 | `MESSAGE_INTERVAL_SECONDS` | Text、省略可 | 通常メッセージの間隔。既定は 2 秒、範囲は 0–60 |
-| `TIME_ZONE` | Text、省略可 | 自動ブロック通知と `/blocked` のタイムゾーン。`Asia/Tokyo` などの IANA 名、既定は `UTC` |
+| `TIME_ZONE` | Text、省略可 | 自動ブロック通知とブロック一覧のタイムゾーン。`Asia/Tokyo` などの IANA 名、既定は `UTC` |
 
 未設定の案内は対応する言語の既定の翻訳を使います。カスタム文はデプロイ言語だけに適用し、最大 4096 文字です。他言語には組み込みの翻訳を使います。[クリーンアップのスケジュール](https://developers.cloudflare.com/workers/configuration/cron-triggers/)は `triggers.crons` で変更し、時刻は UTC です。例の `17 3 * * *` は毎日 03:17 UTC で、ユーザーの現地時刻ではありません。スケジュールを無効にすると定期クリーンアップも停止します。
 
@@ -312,7 +308,7 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 
 最後のスクリプトは Bot Token を非表示で入力し、`message` と `edited_message` のみを購読します。既存の Secret は `New-WebhookSecret.ps1` で上書きされません。変更時は Cloudflare Secret と Telegram Webhook を同時に更新してください。
 
-グループ ID が不明なら `ADMIN_GROUP_ID` を省略して管理者個別チャットモードでデプロイ・Webhook 登録を済ませ、管理者が対象のトピック付きグループで `/setup` を送ります。返された ID を `ADMIN_GROUP_ID` に設定し、保存・デプロイしてください。Webhook 登録前ならグループで `/setup` を送り、`./tools/Get-TelegramChatIds.ps1` を使う方法もあります。登録済みの場合は ID の確認に `getUpdates` を使わないでください。
+グループ ID が不明なら `ADMIN_GROUP_ID` を省略して管理者個別チャットモードでデプロイ・Webhook 登録を済ませ、管理者が対象のトピック付きグループで `/start` を送ります。返された ID を `ADMIN_GROUP_ID` に設定し、保存・デプロイしてください。Webhook 登録前ならグループで `/start` を送り、`./tools/Get-TelegramChatIds.ps1` を使う方法もあります。登録済みの場合は ID の確認に `getUpdates` を使わないでください。
 
 ### GitHub Actions でのデプロイ（任意）
 
@@ -331,73 +327,69 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 
 `BOT_TOKEN` と `WEBHOOK_SECRET` は引き続き Cloudflare Secret です。GitHub には置かないでください。公開リポジトリの Actions ログは誰でも見られます。workflow はログを出す前に workers.dev のアドレスをマスクします。非公開の値は Secrets にだけ置いてください。GitHub が自動でマスクします。workflow は D1 をバックアップしません。migration がある場合は適用前の UTC 時刻をログに出すので、必要なら D1 Time Travel でその時点に戻せます。
 
-### 使い方とコマンド
+### 使い方
 
 ユーザーは Bot に個別チャットを送ります。管理者は該当トピックで、または管理者個別チャットモードで転送されたメッセージへの返信として返答します。テキスト、コピー可能な通常のメディア、アルバム、テキスト／キャプションの編集同期に対応し、メディアの置換には対応しません。
 
-| 使用場所 | コマンド | 用途 |
-|---|---|---|
-| Bot との個別チャット（ユーザー） | `/start`、`/help`、`/id` | 開始時のメッセージ、使い方、自分の User ID |
-| Bot との個別チャット（管理者）または管理グループ | `/start`、`/help`、`/status` | ボタンメニュー、コマンド案内、過去24時間の処理状況と Webhook 保留件数 |
-| Bot との個別チャット（管理者）または管理グループ | `/unblock USER_ID` | ID による解除。自動ブロックやトピックのないユーザーにも使えます |
-| Bot との個別チャット（管理者）または管理グループ | `/keywords`、`/keywords add 語1,語2`、`/keywords del 語1,語2`、`/keywords clear` | キーワードのブロックリストの表示、追加、削除、全削除 |
-| Bot との個別チャット（管理者）または管理グループ | `/blocked`、`/blocknotice`、`/blocknotice on`、`/blocknotice off` | ブロック一覧の表示、自動ブロック通知の表示と切り替え |
-| Bot との個別チャット（管理者）または管理グループ | `/filters`、`/regex`、`/blocktypes`、`/ai` | スパム対策の設定一覧、正規表現ルール・即ブロックする種類・AI 判定の管理 |
-| Bot との個別チャット（管理者）または管理グループ | `/blockreply`、`/blockreply 文字`、`/blockreply off`、`/blockreply manual 文字`、`/blockreply manual off` | 自動ブロック時と手動ブロック時に相手へ送る返信の表示・設定・無効化 |
-| 管理グループのユーザートピック | `/start`、`/user`、`/block`、`/unblock`、`/close`、`/help`、`/status` | そのユーザーのボタン、情報表示、ブロック（トピックも削除）／解除、トピックを閉じる、案内／状況確認 |
-| 管理者個別チャットモードで転送メッセージへの管理者の返信 | `/user`、`/block`、`/unblock` | そのメッセージのユーザーを操作 |
+コマンドは `/start` だけで、ほかの操作はすべてボタンで行います。ほかのコマンドを送っても同じメニューが開くだけで、相手には転送しません。`/start` は送った場所に合わせて表示します。
 
-`/start` は送った場所に合わせたボタンを表示します。
+| 場所 | 表示内容 |
+|---|---|
+| Bot との個別チャット（ユーザー） | 開始時のメッセージと言語ボタン |
+| Bot との個別チャット（管理者）、または管理グループの General | 管理メニュー：フィルター設定、ブロック一覧、処理状況、使い方 |
+| 管理グループのユーザートピック | ユーザー情報と、その下にブロック・トピックを閉じるボタン |
+| 管理者の個別チャットで、転送されたメッセージへの返信 | そのユーザーの情報とブロックボタン |
 
-- **個別チャットまたは General**：管理メニュー。フィルター設定、ブロック一覧、処理状況、コマンド案内を開けます。オン・オフ、メッセージの種類、AI のしきい値はボタンで切り替え、キーワード、正規表現、返信文はコマンドで入力します。
-- **ユーザーのトピック**：ブロック、トピックを閉じる、情報表示。新しいトピックの情報カードには自動で付きます。以前のトピックでは `/start` を一度送ると表示されます。
-- **個別チャットモード**：各ユーザーの情報ヘッダーにブロックと情報表示のボタンが付きます。
+- **ブロックとトピックを閉じる**：ボタンは各トピック先頭のユーザー情報の下にあります。個別チャットモードでは各ユーザー情報の下にあります。以前のトピックにボタンがない場合は、管理メニューを一度開くと、ブロックしていない直近10件に追加します。ブロックは確認のためもう一度押します。
+- **ブロック解除**：ブロック一覧で相手の名前を押すか、ブロック通知のボタンを押します。
+- **切り替え式の設定**：通知、メッセージの種類、AI としきい値はボタンで切り替えます。
+- **入力が必要な設定**：キーワード、正規表現、返信文は、ボタンを押すと Bot が案内を送るので、**その案内に返信**して入力します。1時間以内に返信してください。
 
-ブロックは確認のためもう一度タップします。ブロック通知には解除ボタンが付きます。ボタンを操作できるのは管理者だけです。
+ボタンと入力を使えるのは管理者だけです。
 
-管理権限は `ADMIN_USER_ID` だけで判定します。管理者が個別チャットか管理グループで `/start` を送ると（メニューに表示するのは `/start` だけです。その他のコマンドも直接入力できます）、既定のユーザー用メニューと本人専用の管理メニューを更新し、通常の HTTPS Webhook に `callback_query` を追加します。独自の証明書を使う Webhook は手動で更新してください。メニューはメッセージごとに設定し直しません。
+管理権限は `ADMIN_USER_ID` だけで判定します。管理者が個別チャットか管理グループで `/start` を送ると（表示するのは `/start` だけです）、既定のユーザー用メニューと本人専用の管理メニューを更新し、通常の HTTPS Webhook に `callback_query` を追加します。独自の証明書を使う Webhook は手動で更新してください。メニューはメッセージごとに設定し直しません。
 
 トピックモードのグループが使えない場合（Bot の削除・発言制限・権限の取り消し、トピック機能の無効化、グループの消失）、ユーザーのメッセージとアルバムはユーザー情報付きで管理者の個別チャットに転送し、相手にはエラーを表示しません。管理者は転送されたメッセージに個別チャットで返信・編集すれば相手に届きます。「グループが使えない」旨と原因は1時間に最大1回通知します。自動ブロック通知が General に送れない場合も個別チャットに送ります。グループが復旧すると、新しいメッセージは設定変更なしでトピックに戻ります。個別トピックの終了や削除は従来どおり再開・再作成し、Telegram の一時的なエラーは個別チャットに切り替えず再試行します。
 
-ユーザーのコマンドメニューは `/start` のみです。案内のボタンで中文・English・日本語を選び、設定を保存できます。`/start` は本人の古いメニューも更新します。`/help` と `/id` は直接入力できます。未選択時はデプロイの既定値を使い、Telegram の言語では自動切り替えしません。通常の会話は既存のユーザー照会を使い、D1 の追加読み書きはありません。更新前に `0007_user_language.sql` を適用してください。案内表示時にボタンの受信設定を自動確認し、稼働中の Worker ごとに一度だけ照会します。管理者の `/start` は既定メニューと管理メニューを更新します。
+ユーザーのコマンドメニューは `/start` のみです。案内のボタンで中文・English・日本語を選び、設定を保存できます。`/start` は本人の古いメニューも更新します。未選択時はデプロイの既定値を使い、Telegram の言語では自動切り替えしません。通常の会話は既存のユーザー照会を使い、D1 の追加読み書きはありません。更新前に `0007_user_language.sql` を適用してください。案内表示時にボタンの受信設定を自動確認し、稼働中の Worker ごとに一度だけ照会します。管理者の `/start` は既定メニューと管理メニューを更新します。
 
-`/close` はトピックを閉じるだけで、ユーザーをブロックしません。新着時は元のトピックを再開し、見つからない場合にのみ新規作成します。受信を止めるには `/block` を使ってください。失効した対応情報、古いトピック、誤った場所への管理者の返信には未送信の案内を返します。トピックに案内を送れない場合は管理者へ個別送信します。
+トピックを閉じてもユーザーはブロックされません。新着時は元のトピックを再開し、見つからない場合にのみ新規作成します。受信を止めるにはブロックしてください。失効した対応情報、古いトピック、誤った場所への管理者の返信には未送信の案内を返します。トピックに案内を送れない場合は管理者へ個別送信します。
 
-`/status` は自身のリクエストを集計から除き、最後の転送成功からの経過時間と過去24時間の直近のエラー概要を表示します。手動確認時に既存の記録を読むだけで、ポーリング・テーブル・定期処理は追加しません。転送時刻は保存中の対応情報に基づきます。
+処理状況は過去24時間の件数と Webhook の保留件数を示します。自身のリクエストは集計から除き、最後の転送成功からの経過時間と過去24時間の直近のエラー概要を表示します。手動確認時に既存の記録を読むだけで、ポーリング・テーブル・定期処理は追加しません。転送時刻は保存中の対応情報に基づきます。
 
 ### キーワードのブロックリスト
 
-ユーザーは確認や問題なしでそのまま送信できます。テキスト、メディアのキャプション、文字に埋め込まれたリンク、メッセージのボタン、表示名、転送元のいずれかにブロックリストのキーワードが含まれると、Bot は転送せず、そのユーザーを自動でブロックします（既定では返信なし。`/blockreply` で設定可）。大文字小文字・全角半角を区別せず、不可視文字は無視します。英字と数字は単語全体の一致が必要で（`ad` は `address` に一致しません）、中国語・日本語は単語の境界がないため含まれていれば一致し、短すぎる語は誤検知の原因になります。ブロック後1時間は応答せず、その後は通常のブロック通知を使います。誤検知は `/unblock USER_ID` で解除してください。転送済みメッセージをキーワード入りに編集した場合も同期せずブロックします。アルバムは1件ずつ判定し、ブロック後の残りは転送しません。送信済みの分は取り消しません。
+ユーザーは確認や問題なしでそのまま送信できます。テキスト、メディアのキャプション、文字に埋め込まれたリンク、メッセージのボタン、表示名、転送元のいずれかにブロックリストのキーワードが含まれると、Bot は転送せず、そのユーザーを自動でブロックします（既定では返信なし。「ブロック時の返信」で設定可）。大文字小文字・全角半角を区別せず、不可視文字は無視します。英字と数字は単語全体の一致が必要で（`ad` は `address` に一致しません）、中国語・日本語は単語の境界がないため含まれていれば一致し、短すぎる語は誤検知の原因になります。ブロック後1時間は応答せず、その後は通常のブロック通知を使います。誤検知はブロック一覧で解除してください。転送済みメッセージをキーワード入りに編集した場合も同期せずブロックします。アルバムは1件ずつ判定し、ブロック後の残りは転送しません。送信済みの分は取り消しません。
 
-管理者は Bot との個別チャットで `/keywords` を送ると一覧を確認でき、`/keywords add 語1,語2` で複数を一度に追加（半角カンマ区切り、全角カンマも可）、`/keywords del 語1,語2` で削除、`/keywords clear` ですべて削除します。最大100件、各30文字までで、重複は自動で除外します。一覧は D1 に保存され、変更に再デプロイは不要です。
+「フィルター設定 → キーワード」で一覧の確認、追加、削除、全削除ができます。追加と削除はカンマ区切り（半角・全角どちらも可）で複数を一度に入力できます。最大100件、各30文字までで、重複は自動で除外します。一覧は D1 に保存され、変更に再デプロイは不要です。
 
-自動ブロックのたびに、一致したキーワード、日時、名前、ユーザー名、User ID、解除コマンドを通知します。トピックモードでは管理グループの General、個別チャットモードでは管理者に送ります。通知はブロックした1回だけで、元のメッセージ内容は転送しません。管理者は個別チャットで `/blocknotice off` で無効、`/blocknotice on` で有効にでき、設定は D1 に保存されます。通知を無効にしても自動ブロックは続きます。通知の送信失敗はログに記録するだけで、ブロックには影響しません。`/blocked` はブロック中のユーザーを新しい順に最大30件、ブロックの理由（キーワード、正規表現、種類、AI の確信度、手動）とともに表示します。旧バージョンでのブロックには理由がありません。日時は `TIME_ZONE` に従い、未設定なら UTC です。
+自動ブロックのたびに、一致したキーワード、日時、名前、ユーザー名、User ID を、解除ボタン付きで通知します。トピックモードでは管理グループの General、個別チャットモードでは管理者に送ります。通知はブロックした1回だけで、元のメッセージ内容は転送しません。フィルター設定で切り替えられ、設定は D1 に保存されます。通知を無効にしても自動ブロックは続きます。通知の送信失敗はログに記録するだけで、ブロックには影響しません。ブロック一覧はブロック中のすべてのユーザーを新しい順にページ分けし、ブロックの理由（キーワード、正規表現、種類、AI の確信度、手動）とともに表示します。旧バージョンでのブロックには理由がありません。日時は `TIME_ZONE` に従い、未設定なら UTC です。
 
-使用量：一覧は稼働中の Worker ごとに1分間メモリにキャッシュするため、通常メッセージで追加される読み取りは1分に最大1件です。追加した照合項目はメモリ内で処理し、D1 の使用量は増えません。変更コマンドを処理した Worker では即時、他の Worker でも1分以内に反映されます。一致時はブロックを1件書き込み通知を1件送るだけで、トピックや対応記録は作りません。依存関係・サービス・定期処理の追加はありませんが、Webhook の既存の重複防止処理は引き続き枠を消費します。大量アクセスを防ぐ仕組みではありません。
+使用量：一覧は稼働中の Worker ごとに1分間メモリにキャッシュするため、通常メッセージで追加される読み取りは1分に最大1件です。追加した照合項目はメモリ内で処理し、D1 の使用量は増えません。変更を処理した Worker では即時、他の Worker でも1分以内に反映されます。一致時はブロックを1件書き込み通知を1件送るだけで、トピックや対応記録は作りません。依存関係・サービス・定期処理の追加はありませんが、Webhook の既存の重複防止処理は引き続き枠を消費します。大量アクセスを防ぐ仕組みではありません。
 
-ブロックリストは見知らぬ相手だけに適用します。管理者が一度返信した（トピックまたは個別チャットの返信が相手に届いた）ユーザーと、`/unblock` で解除したユーザーは、以後キーワードを照合しません。通常の会話で同じ語に触れても誤ってブロックされないためです。管理者の `/block` による手動ブロックは変わりません。
+ブロックリストは見知らぬ相手だけに適用します。管理者が一度返信した（トピックまたは個別チャットの返信が相手に届いた）ユーザーと、手動で解除したユーザーは、以後キーワードを照合しません。通常の会話で同じ語に触れても誤ってブロックされないためです。手動ブロックは変わりません。
 
-自動ブロック時は既定で相手に返信しません。管理者は個別チャットの `/blockreply 文字` で、ブロック時に一度だけ送る返信（複数行可、最大1000文字。皮肉や説明など）を設定でき、`/blockreply off` で返信しない設定に戻せます。設定は D1 に保存されます。
+ブロック時は既定で相手に返信しません。「フィルター設定 → ブロック時の返信」で、自動ブロックと手動ブロックそれぞれについて、ブロック時に一度だけ送る返信（複数行可、最大1000文字。皮肉や説明など）を設定でき、オフにも戻せます。設定は D1 に保存されます。
 
 ### その他のスパム対策
 
 以下のルールもキーワードと同じく、管理者がまだ返信も解除もしていないユーザーだけを対象にします。一致すると転送せず自動でブロックし、同じブロック通知を送ります。通知にはブロックの理由が入ります。
 
-- **即ブロックするメッセージの種類**：投票／クイズ（`poll`）、チェックリスト（`checklist`）、ボタン付きメッセージ（`buttons`。多くは他の Bot 経由）、連絡先カード（`contact`）。既定ではすべて有効です。`/blocktypes` で確認し、`/blocktypes off contact` で無効、`/blocktypes on all` ですべて有効にします。カンマ区切りで複数指定できます。
-- **正規表現ルール**：`/regex add ルール` で1件ずつ追加（JavaScript の正規表現、最大30件、各200文字）、`/regex del 番号またはルール` で削除、`/regex clear` ですべて削除します。照合範囲はキーワードと同じで、小文字化・全角半角の統一・不可視文字の除去を行ってから照合するため、`加\s*[v微薇]` のような分割や言い換えの検出に向きます。ルールを設定できるのは管理者だけです。複雑すぎる正規表現は処理を遅くすることがあります。
-- **AI 判定**：上のルールに一致しなかった場合だけ、知らない相手のテキストやキャプションと表示名を [Workers AI](https://developers.cloudflare.com/workers-ai/)（`@cf/meta/llama-3.1-8b-instruct-fast`）で判定し、確信度がしきい値（既定65%）以上ならブロックします。`/ai on`、`/ai off` で切り替え、`/ai threshold 80` でしきい値（50〜99）を変更します。Wrangler の設定に `"ai": { "binding": "AI" }` が必要で（設定例に含まれています）、バインドがなければ自動で無効になります。タイムアウト、エラー、無料枠超過のときはそのまま転送し、編集後のメッセージは判定しません。小さなモデルなので誤判定があり得ます。誤ってブロックした場合は `/unblock USER_ID` で解除してください。メッセージ内容は Cloudflare の Workers AI で処理され、使用量は Workers AI の1日の無料枠に計上されます。
+- **即ブロックするメッセージの種類**：投票／クイズ（`poll`）、チェックリスト（`checklist`）、ボタン付きメッセージ（`buttons`。多くは他の Bot 経由）、連絡先カード（`contact`）。既定ではすべて有効で、ボタンで切り替えます。
+- **正規表現ルール**：1件ずつ追加し（JavaScript の正規表現、最大30件、各200文字）、一覧の番号で削除します。全削除もできます。照合範囲はキーワードと同じで、小文字化・全角半角の統一・不可視文字の除去を行ってから照合するため、`加\s*[v微薇]` のような分割や言い換えの検出に向きます。ルールを設定できるのは管理者だけです。複雑すぎる正規表現は処理を遅くすることがあります。
+- **AI 判定**：上のルールに一致しなかった場合だけ、知らない相手のテキストやキャプションと表示名を [Workers AI](https://developers.cloudflare.com/workers-ai/)（`@cf/meta/llama-3.1-8b-instruct-fast`）で判定し、確信度がしきい値（既定65%）以上ならブロックします。ボタンで切り替え、しきい値は 65%・75%・85%・95% から選びます。Wrangler の設定に `"ai": { "binding": "AI" }` が必要で（設定例に含まれています）、バインドがなければ自動で無効になります。タイムアウト、エラー、無料枠超過のときはそのまま転送し、編集後のメッセージは判定しません。小さなモデルなので誤判定があり得ます。誤ってブロックした場合はブロック一覧で解除してください。メッセージ内容は Cloudflare の Workers AI で処理され、使用量は Workers AI の1日の無料枠に計上されます。
 
-ブロック（自動、またはトピック内の `/block`）すると、そのユーザーのトピックを削除します。手動ブロックの確認は General に送ります。ブロック済みのユーザーのトピックが残っている場合は、その中でもう一度 `/block` を送ると削除できます。解除後に相手が再度送ると新しいトピックを作ります。手動ブロック時の返信も `/blockreply manual 文字` で設定でき、`/blockreply manual off` で無効にできます。自動ブロック時の返信は引き続き `/blockreply 文字` で設定します。
+ブロック（自動・手動とも）すると、そのユーザーのトピックを削除します。手動ブロックの確認は General に送ります。解除後に相手が再度送ると新しいトピックを作ります。
 
-設定コマンド（`/filters`、`/keywords`、`/regex`、`/blocktypes`、`/ai`、`/blocked`、`/blocknotice`、`/blockreply`、`/unblock USER_ID`）は、管理者の個別チャットでも、管理グループ内のどこでも（General を含む）使え、返信はコマンドを送った場所に届きます。`/filters` ではスパム対策の設定をボタンでまとめて表示します。ルールと種類の照合はメモリ内で行い、D1 の使用量は増えません。
+ルールと種類の照合はメモリ内で行い、D1 の使用量は増えません。
 
-更新前に `0008_keyword_blocklist.sql`、`0009_block_notice.sql`、`0010_group_fallback.sql`、`0011_keyword_exemption.sql`、`0012_spam_filters.sql` を適用してください。`0012` は4種類のメッセージの即ブロックと AI 判定を既定で有効にします。`0011` は管理者がすでに返信したユーザーを照合対象から外します。従来の計算確認と `/captcha` は削除し、古い `CAPTCHA_ENABLED` 変数は無視されます。古いデータ列は残します。更新時に回答待ちだったユーザーはその後そのまま転送され、一時保存された最初のメッセージは自動転送されません。
+更新前に `0008_keyword_blocklist.sql`、`0009_block_notice.sql`、`0010_group_fallback.sql`、`0011_keyword_exemption.sql`、`0012_spam_filters.sql` を適用してください。`0012` は4種類のメッセージの即ブロックと AI 判定を既定で有効にします。`0011` は管理者がすでに返信したユーザーを照合対象から外します。従来の計算確認は削除し、古い `CAPTCHA_ENABLED` 変数は無視されます。古いデータ列は残します。更新時に回答待ちだったユーザーはその後そのまま転送され、一時保存された最初のメッセージは自動転送されません。
 
 ### データと制限
 
 D1 には転送に必要な User ID、表示名／ユーザー名、トピック／メッセージ ID、言語設定、処理状況を保存し、本文やメディア本体は保存しません。AI 判定を有効にすると、知らない相手のテキストは Cloudflare Workers AI に送って判定しますが、これも D1 には書き込みません。管理側にはユーザーの基本情報が表示され、匿名サービスではありません。トピックは独立した閲覧権限でもないため、管理グループには信頼できるメンバーだけを招待してください。
 
-保存データはデプロイした管理者が管理し、ユーザー自身による消去コマンドはありません。Telegram の既存メッセージやバックアップは別途管理してください。ブロックは管理者が解除するまで保持します。`/status` は実際の送受信テストの代わりにはなりません。
+保存データはデプロイした管理者が管理し、ユーザー自身による消去機能はありません。Telegram の既存メッセージやバックアップは別途管理してください。ブロックは管理者が解除するまで保持します。処理状況の表示は実際の送受信テストの代わりにはなりません。
 
 30 日を超えたメッセージの対応情報は次の定期クリーンアップで削除します。対応が失効すると古いメッセージの編集や管理者個別チャットモードの返信を転送できない場合があります。Telegram のコピー実行後に応答が失われると再試行で重複する可能性があるため、再送前に両側を確認してください。対応の保存は再試行し、失敗時はコピーの取り消しを試みます。両方失敗すると自動再送を止め、送信者に通知します。
 
@@ -416,7 +408,7 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 
 - `/ready` が 503：必須設定、`BOT_DB`、データベース移行 を確認し、修復目的で D1 を削除しないでください。
 - Webhook が 403：Cloudflare と Telegram の `WEBHOOK_SECRET` が同じか確認し、安易に再生成しないでください。
-- 届かない／メニュー不足：`/status` と Webhook エラー、管理者／グループ ID、Bot の権限、返信場所を確認し、管理者が `/start` を個別チャットしてメニューを更新します。
+- 届かない／メニュー不足：処理状況と Webhook エラー、管理者／グループ ID、Bot の権限、返信場所を確認し、管理者が `/start` を個別チャットしてメニューを更新します。
 
 ### 公開する内容
 
@@ -444,9 +436,9 @@ Give the repository link and this prompt to an AI coding assistant that can read
 >
 > Follow the public-content rules below. Handle tokens only through secure local input or Secret fields, never chat, output, or Git; keep private data in Git-ignored locations. Without my request, do not overwrite existing settings, recreate resources, rotate credentials, delete recovery backups, change source code, push to GitHub, or create a Release/tag.
 >
-> Relay normal messages without any check; handle spam with the keyword blocklist. Apply all pending database migrations before upgrading. With a test account, verify the welcome and language buttons on `/start`, all three saved language choices, and normal relay. Then have the admin add a test word with `/keywords add`, confirm a message containing it is not relayed and the sender is blocked automatically, and finally `/unblock` the test account and remove the word with `/keywords del`.
+> Relay normal messages without any check; handle spam with the keyword blocklist. Apply all pending database migrations before upgrading. With a test account, verify the welcome and language buttons on `/start`, all three saved language choices, and normal relay. Then have the admin add a test word under Filter settings → Keywords, confirm a message containing it is not relayed and the sender is blocked automatically, and finally unblock the test account in Blocked users and remove the word.
 >
-> Verify `/health`, `/ready`, webhook status, and the safe runtime probe, then guide me through a real send-and-reply test with a non-admin account. Have the admin send `/start` and `/status` privately to the bot. If blocked, explain why and give my next action; do not report unverified work as complete. Finish with the bot link, Worker URL, mode, language, checks, and credential storage location, without secret values.
+> Verify `/health`, `/ready`, webhook status, and the safe runtime probe, then guide me through a real send-and-reply test with a non-admin account. Have the admin send `/start` privately to the bot and open Relay status. If blocked, explain why and give my next action; do not report unverified work as complete. Finish with the bot link, Worker URL, mode, language, checks, and credential storage location, without secret values.
 
 ### Requirements
 
@@ -468,7 +460,7 @@ if (-not (Test-Path -LiteralPath wrangler.jsonc)) {
 
 Set your Worker and D1 names and `vars.BOT_LANGUAGE` (`zh`, `ja`, or `en`; default `zh`) in `wrangler.jsonc`. This sets the admin language and the default for users who have not chosen one. Users can choose any of the three languages in the same bot; the admin language and conversation content remain unchanged.
 
-For a new Bot, before registering its webhook, send `/id` in a private chat with it from your own Telegram account. Run `./tools/Get-TelegramUserId.ps1` and confirm your numeric `ADMIN_USER_ID`. The script hides the bot Token input and does not save it; if multiple IDs appear, identify your own account. For a deployment with an existing webhook, get the ID from its current configuration instead of using [getUpdates](https://core.telegram.org/bots/api#getupdates).
+For a new Bot, before registering its webhook, send `/start` in a private chat with it from your own Telegram account. Run `./tools/Get-TelegramUserId.ps1` and confirm your numeric `ADMIN_USER_ID`. The script hides the bot Token input and does not save it; if multiple IDs appear, identify your own account. For a deployment with an existing webhook, get the ID from its current configuration instead of using [getUpdates](https://core.telegram.org/bots/api#getupdates).
 
 ```powershell
 if (-not (Test-Path -LiteralPath private-credentials/cloudflare-token.dpapi)) {
@@ -504,7 +496,7 @@ Set these under the Worker's Variables and Secrets in Cloudflare:
 | `RATE_LIMIT_MESSAGE` | Text, optional | Overrides the rate-limit notice |
 | `UNSUPPORTED_MESSAGE` | Text, optional | Overrides the unsupported-message notice |
 | `MESSAGE_INTERVAL_SECONDS` | Text, optional | Minimum interval for ordinary messages; default 2 seconds, range 0–60 |
-| `TIME_ZONE` | Text, optional | Time zone for auto-block notices and `/blocked`, as an IANA name such as `Europe/London`; default `UTC` |
+| `TIME_ZONE` | Text, optional | Time zone for auto-block notices and the blocked list, as an IANA name such as `Europe/London`; default `UTC` |
 
 Unset notices use the matching language's defaults. Custom text applies only to the deployment language and is limited to 4096 characters; other languages use built-in translations. Change the [cleanup schedule](https://developers.cloudflare.com/workers/configuration/cron-triggers/) under `triggers.crons`, using UTC: the example `17 3 * * *` means daily at 03:17 UTC, not the user's local time. Disabling the schedule also disables periodic cleanup.
 
@@ -523,7 +515,7 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 
 The last script prompts for the bot Token without displaying it and subscribes to `message` and `edited_message` only. `New-WebhookSecret.ps1` refuses to overwrite an existing secret. If you rotate it, update the Cloudflare Secret and Telegram webhook together.
 
-If you do not know the group ID, omit `ADMIN_GROUP_ID` to complete deployment and webhook registration in admin private-chat mode. Have the admin send `/setup` in the target group with topics enabled, then set the returned ID as `ADMIN_GROUP_ID` and save/deploy. Before webhook registration, you can instead send `/setup` in the group and run `./tools/Get-TelegramChatIds.ps1`. Do not use `getUpdates` to discover IDs when a webhook is already registered.
+If you do not know the group ID, omit `ADMIN_GROUP_ID` to complete deployment and webhook registration in admin private-chat mode. Have the admin send `/start` in the target group with topics enabled, then set the returned ID as `ADMIN_GROUP_ID` and save/deploy. Before webhook registration, you can instead send `/start` in the group and run `./tools/Get-TelegramChatIds.ps1`. Do not use `getUpdates` to discover IDs when a webhook is already registered.
 
 ### Deploying with GitHub Actions (optional)
 
@@ -542,73 +534,69 @@ After the first deployment and Webhook registration, you can deploy with `.githu
 
 `BOT_TOKEN` and `WEBHOOK_SECRET` stay as Cloudflare Secrets; do not put them in GitHub. Actions logs of a public repository are visible to everyone. The workflow masks the workers.dev address before printing deploy logs. Keep private values in Secrets only; GitHub masks them automatically. The workflow does not back up D1. When there are migrations, it first logs the UTC time, so you can restore to that point with D1 Time Travel if needed.
 
-### Usage and commands
+### Usage
 
 Users message the bot privately. The admin replies in the matching topic or, in admin private-chat mode, as a reply to the relayed message. Text, ordinary copyable media, albums, and text/caption edit syncing are supported; media replacement is not.
 
-| Where | Commands | Purpose |
-|---|---|---|
-| User's private chat with the bot | `/start`, `/help`, `/id` | Welcome message, instructions, own User ID |
-| Admin's private chat or the admin group | `/start`, `/help`, `/status` | Open the button menu, show help, see 24-hour processing and webhook pending count |
-| Admin's private chat or the admin group | `/unblock USER_ID` | Unblock by ID, including auto-blocked users and users without a topic |
-| Admin's private chat or the admin group | `/keywords`, `/keywords add word1,word2`, `/keywords del word1,word2`, `/keywords clear` | Show, add to, remove from, or clear the keyword blocklist |
-| Admin's private chat or the admin group | `/blocked`, `/blocknotice`, `/blocknotice on`, `/blocknotice off` | Show blocked users; show or toggle auto-block notices |
-| Admin's private chat or the admin group | `/filters`, `/regex`, `/blocktypes`, `/ai` | Show all anti-spam settings; manage regex rules, message types blocked outright, and the AI check |
-| Admin's private chat or the admin group | `/blockreply`, `/blockreply text`, `/blockreply off`, `/blockreply manual text`, `/blockreply manual off` | Show, set, or turn off the replies sent at the moment of an auto-block or a manual block |
-| User topic in the admin group | `/start`, `/user`, `/block`, `/unblock`, `/close`, `/help`, `/status` | That user's buttons, user details, block (and delete the topic)/unblock, close topic, help/status |
-| Admin private-chat mode: reply to a relayed message | `/user`, `/block`, `/unblock` | Act on the user belonging to that message |
+`/start` is the only command; everything else is a button. Any other command just opens the same menu and is never relayed. What `/start` shows depends on where it is sent:
 
-`/start` shows the buttons that fit the place it is sent from:
+| Where | What appears |
+|---|---|
+| User's private chat with the bot | Welcome message and language buttons |
+| Admin's private chat, or General in the admin group | Admin menu: filter settings, blocked users, relay status, how to use |
+| User topic in the admin group | The user card with block and close buttons under it |
+| Admin's private chat, as a reply to a relayed message | That user's card with a block button |
 
-- **Private chat or General**: the admin menu, with filter settings, blocked users, status, and help. Switches, message types, and the AI threshold change with a tap; keywords, regex rules, and reply texts are typed as commands.
-- **A user's topic**: block, close the topic, and user details. New topics get them on the user card; in an older topic, send `/start` once.
-- **Private-chat mode**: each user header has block and details buttons.
+- **Block and close**: the buttons are under the user card at the top of each topic, or under each user card in private-chat mode. If an older topic has none, open the admin menu once; it adds them to the 10 most recent topics of unblocked users. Blocking asks for a second tap.
+- **Unblock**: tap the person's name in the blocked list, or the button on the block notice.
+- **Switches**: notices, message types, the AI check, and its threshold change with a tap.
+- **Settings you type**: for keywords, regex rules, and reply texts, the bot sends a prompt after you tap the button; **reply to that prompt** with the value within an hour.
 
-Blocking asks for a second tap. Block notices carry an unblock button. Only the admin can use the buttons.
+Only the admin can use the buttons and prompts.
 
-Only `ADMIN_USER_ID` grants admin access. The admin sends `/start` privately or in the admin group to refresh the default user menu and their admin menus (they list only `/start`; every other command still works when typed), and subscribe standard HTTPS webhooks to `callback_query`. Webhooks with a custom certificate need a manual subscription update. Menus are not reset on every message.
+Only `ADMIN_USER_ID` grants admin access. The admin sends `/start` privately or in the admin group to refresh the default user menu and their admin menus (they list only `/start`), and subscribe standard HTTPS webhooks to `callback_query`. Webhooks with a custom certificate need a manual subscription update. Menus are not reset on every message.
 
 If the topic-mode group becomes unusable (the bot is removed, muted, or loses its rights, topics are disabled, or the group no longer exists), user messages and albums are relayed to the admin's private chat with the user's details, and the sender sees no error. The admin replies to or edits those relayed messages privately to answer, and receives a "group unavailable" alert with the reason at most once an hour. Auto-block notices that cannot reach General also go to the private chat. Once the group works again, new messages return to topics with no setting change. A single closed or deleted topic is still reopened or recreated as before, and temporary Telegram errors are retried instead of switching to the private chat.
 
-The user command menu contains only `/start`. Buttons below the welcome message select 中文, English, or 日本語 and save the choice. Each `/start` also replaces that user's old menu. `/help` and `/id` remain available by typing them. Users without a choice use the deployment default, regardless of Telegram language. Normal chat reuses existing user queries with no extra D1 reads or writes. Apply `0007_user_language.sql` before upgrading. Opening the welcome message checks button subscriptions once per warm Worker; the admin's `/start` refreshes default and admin menus.
+The user command menu contains only `/start`. Buttons below the welcome message select 中文, English, or 日本語 and save the choice. Each `/start` also replaces that user's old menu. Users without a choice use the deployment default, regardless of Telegram language. Normal chat reuses existing user queries with no extra D1 reads or writes. Apply `0007_user_language.sql` before upgrading. Opening the welcome message checks button subscriptions once per warm Worker; the admin's `/start` refreshes default and admin menus.
 
-`/close` closes a topic without blocking the user. New messages reopen the original topic; a new topic is created only if the old one cannot be found. Use `/block` to stop accepting messages. Admin replies with expired mappings, in old topics, or in the wrong place receive a not-sent notice. If the topic cannot receive that notice, it is sent privately to the admin.
+Closing a topic does not block the user. New messages reopen the original topic; a new topic is created only if the old one cannot be found. Block the user to stop accepting messages. Admin replies with expired mappings, in old topics, or in the wrong place receive a not-sent notice. If the topic cannot receive that notice, it is sent privately to the admin.
 
-`/status` excludes its own request and shows the time since the latest successful relay and a brief summary of the latest issue in the past 24 hours. It reads existing records only when requested, with no added polling, tables, or schedules. Relay times reflect retained mappings.
+Relay status shows 24-hour counts and pending webhook updates, excluding its own request, plus the time since the latest successful relay and a brief summary of the latest issue in the past 24 hours. It reads existing records only when requested, with no added polling, tables, or schedules. Relay times reflect retained mappings.
 
 ### Keyword blocklist
 
-Users simply send messages, with no check or question. If a user's text, media caption, hidden link, message button, display name, or forward source contains any keyword on the blocklist, the bot does not relay it and blocks the sender automatically (with no reply unless set with `/blockreply`). Matching ignores case, full/half width, and invisible characters. Latin words and numbers must match whole (`ad` does not match `address`); Chinese and Japanese have no word boundaries and match anywhere, so very short CJK keywords can cause false positives. Blocked users get no response for the first hour, then the usual blocked notice. Undo a false positive with `/unblock USER_ID`. Editing a relayed message to include a keyword also blocks the sender without syncing the edit. Albums are checked item by item; after a block, remaining items are not relayed, and items already sent are not withdrawn.
+Users simply send messages, with no check or question. If a user's text, media caption, hidden link, message button, display name, or forward source contains any keyword on the blocklist, the bot does not relay it and blocks the sender automatically (with no reply unless you set one under Block replies). Matching ignores case, full/half width, and invisible characters. Latin words and numbers must match whole (`ad` does not match `address`); Chinese and Japanese have no word boundaries and match anywhere, so very short CJK keywords can cause false positives. Blocked users get no response for the first hour, then the usual blocked notice. Undo a false positive in the blocked list. Editing a relayed message to include a keyword also blocks the sender without syncing the edit. Albums are checked item by item; after a block, remaining items are not relayed, and items already sent are not withdrawn.
 
-The admin sends `/keywords` privately to view the list, `/keywords add word1,word2` to add several at once (comma-separated; full-width commas also work), `/keywords del word1,word2` to remove them, and `/keywords clear` to remove all. Up to 100 keywords of 30 characters each; duplicates are skipped. The list is stored in D1 and changes need no redeploy.
+Under Filter settings → Keywords the admin can view, add, remove, or clear keywords; several can be added or removed at once, separated by commas (full-width commas also work). Up to 100 keywords of 30 characters each; duplicates are skipped. The list is stored in D1 and changes need no redeploy.
 
-Each automatic block sends one notice with the matched keyword, time, name, username, User ID, and the unblock command: to the admin group's General topic in topic mode, or to the admin in private-chat mode. A sender is reported only when blocked, and the original message is not relayed. The admin turns notices off with `/blocknotice off` and on with `/blocknotice on`; the setting is stored in D1, and turning notices off does not stop automatic blocking. A failed notice is only logged and does not affect the block. `/blocked` lists up to 30 currently blocked users, newest first, with the reason (keyword, regex, message type, AI confidence, or manual); blocks made by older versions have none. Times use `TIME_ZONE`, or UTC when unset.
+Each automatic block sends one notice with the matched keyword, time, name, username, and User ID, with an unblock button: to the admin group's General topic in topic mode, or to the admin in private-chat mode. A sender is reported only when blocked, and the original message is not relayed. Notices are switched on or off in the filter settings; the setting is stored in D1, and turning notices off does not stop automatic blocking. A failed notice is only logged and does not affect the block. The blocked list pages through every blocked user, newest first, with the reason (keyword, regex, message type, AI confidence, or manual); blocks made by older versions have none. Times use `TIME_ZONE`, or UTC when unset.
 
 Usage: each warm Worker caches the list in memory for one minute, so normal messages add at most one settings read per minute; the extra checked fields are compared in memory and add no D1 usage. The Worker handling a change applies it immediately, others within a minute. A match writes one block record and sends one notice, creating no topic or mapping. No dependencies, services, or schedules are added. Existing webhook deduplication still consumes quota on each update; this is not flood protection.
 
-The blocklist only applies to strangers. Once the admin has replied to a user (a topic or private reply reached them), or has lifted a block with `/unblock`, that user's later messages are no longer checked, so a normal conversation that mentions the same words is not blocked by mistake. Manual blocks with `/block` are unaffected.
+The blocklist only applies to strangers. Once the admin has replied to a user (a topic or private reply reached them), or has lifted a block, that user's later messages are no longer checked, so a normal conversation that mentions the same words is not blocked by mistake. Manual blocks are unaffected.
 
-By default an auto-blocked user gets no reply. In a private chat the admin can set a reply sent once at the moment of the block with `/blockreply text` (multiple lines, up to 1000 characters; a taunt or an explanation, for example) and turn it off with `/blockreply off`; the setting is stored in D1.
+By default a blocked user gets no reply. Under Filter settings → Block replies the admin can set separate replies for automatic and manual blocks, sent once at the moment of the block (multiple lines, up to 1000 characters; a taunt or an explanation, for example), or turn them off; the settings are stored in D1.
 
 ### Other anti-spam rules
 
 Like keywords, these rules only check users the admin has not replied to or unblocked. A match is not relayed; the sender is blocked automatically and the usual block notice is sent, stating what triggered it.
 
-- **Message types blocked outright**: polls and quizzes (`poll`), checklists (`checklist`), messages with buttons (`buttons`, usually sent through another bot), and contact cards (`contact`), all on by default. View them with `/blocktypes`, turn one off with `/blocktypes off contact`, or turn all on with `/blocktypes on all`; separate several with commas.
-- **Regex rules**: `/regex add rule` adds one (JavaScript regex syntax; up to 30 rules of 200 characters), `/regex del number-or-rule` removes one, and `/regex clear` removes all. Rules check the same fields as keywords, after lowercasing, unifying full/half width, and removing invisible characters, which suits split or disguised words such as `加\s*[v微薇]`. Only the admin sets rules; an overly complex regex can slow processing.
-- **AI check**: when none of the rules above matched, a stranger's text or caption and display name go to [Workers AI](https://developers.cloudflare.com/workers-ai/) (`@cf/meta/llama-3.1-8b-instruct-fast`), and the sender is blocked when the confidence reaches the threshold (65% by default). Use `/ai on` or `/ai off` to toggle it and `/ai threshold 80` to change the threshold (50–99). The Wrangler config needs `"ai": { "binding": "AI" }` (included in the example); without the binding the check is off. Timeouts, errors, or an exhausted free quota relay the message as usual, and edited messages are not checked again. A small model can be wrong; undo a false positive with `/unblock USER_ID`. Message content is processed by Cloudflare Workers AI, and usage counts toward its daily free allocation.
+- **Message types blocked outright**: polls and quizzes (`poll`), checklists (`checklist`), messages with buttons (`buttons`, usually sent through another bot), and contact cards (`contact`), all on by default. Tap to switch each one.
+- **Regex rules**: add one at a time (JavaScript regex syntax; up to 30 rules of 200 characters), remove by list number, or clear all. Rules check the same fields as keywords, after lowercasing, unifying full/half width, and removing invisible characters, which suits split or disguised words such as `加\s*[v微薇]`. Only the admin sets rules; an overly complex regex can slow processing.
+- **AI check**: when none of the rules above matched, a stranger's text or caption and display name go to [Workers AI](https://developers.cloudflare.com/workers-ai/) (`@cf/meta/llama-3.1-8b-instruct-fast`), and the sender is blocked when the confidence reaches the threshold (65% by default). Tap to toggle it, and choose a threshold of 65%, 75%, 85%, or 95%. The Wrangler config needs `"ai": { "binding": "AI" }` (included in the example); without the binding the check is off. Timeouts, errors, or an exhausted free quota relay the message as usual, and edited messages are not checked again. A small model can be wrong; undo a false positive in the blocked list. Message content is processed by Cloudflare Workers AI, and usage counts toward its daily free allocation.
 
-Any block (automatic, or `/block` in a topic) deletes the user's topic; a manual block is confirmed in General instead. If a blocked user's topic is still there, send `/block` in it again to delete it. If the user writes again after an unblock, a new topic is opened. Manual blocks can also send the user a reply: set it with `/blockreply manual text` and turn it off with `/blockreply manual off`. The auto-block reply is still set with `/blockreply text`.
+Any block, automatic or manual, deletes the user's topic; a manual block is confirmed in General instead. If the user writes again after an unblock, a new topic is opened.
 
-All settings commands (`/filters`, `/keywords`, `/regex`, `/blocktypes`, `/ai`, `/blocked`, `/blocknotice`, `/blockreply`, `/unblock USER_ID`) work in the admin's private chat and anywhere in the admin group, including General, and reply where the command was sent. `/filters` shows all anti-spam settings as buttons. Rule and type checks run in memory and add no D1 usage.
+Rule and type checks run in memory and add no D1 usage.
 
-Apply `0008_keyword_blocklist.sql`, `0009_block_notice.sql`, `0010_group_fallback.sql`, `0011_keyword_exemption.sql`, and `0012_spam_filters.sql` before upgrading. `0012` turns on blocking of the four message types and the AI check by default. `0011` exempts existing users the admin has already replied to. The arithmetic check and `/captcha` were removed, and an old `CAPTCHA_ENABLED` variable is ignored. Old data columns are kept. Users still answering a question when you upgrade are relayed directly afterwards; their staged first message is not replayed.
+Apply `0008_keyword_blocklist.sql`, `0009_block_notice.sql`, `0010_group_fallback.sql`, `0011_keyword_exemption.sql`, and `0012_spam_filters.sql` before upgrading. `0012` turns on blocking of the four message types and the AI check by default. `0011` exempts existing users the admin has already replied to. The arithmetic check was removed, and an old `CAPTCHA_ENABLED` variable is ignored. Old data columns are kept. Users still answering a question when you upgrade are relayed directly afterwards; their staged first message is not replayed.
 
 ### Data and limits
 
 D1 stores routing-related User IDs, display names/usernames, topic/message IDs, language preferences, and processing state, not message text or media content. With the AI check on, strangers' text is sent to Cloudflare Workers AI for classification and is not written to D1 either. The admin sees basic user information; this is not an anonymous service. Topics are not separate read-access boundaries, so invite only trusted members to the admin group.
 
-Stored data is managed by the deployment owner; there is no user self-service erasure command. Existing Telegram messages and backups are managed separately. Blocks remain until the admin removes them. `/status` does not replace a real send-and-reply test.
+Stored data is managed by the deployment owner; there is no user self-service erasure. Existing Telegram messages and backups are managed separately. Blocks remain until the admin removes them. Relay status does not replace a real send-and-reply test.
 
 Mappings older than 30 days are removed at the next scheduled cleanup. Once a mapping expires, old-message edits or replies in admin private-chat mode may no longer be routable. If Telegram copies a message but its response is lost, retrying can still deliver a duplicate; check both sides before resending. Mapping saves are retried, then the bot tries to remove the copy. If both fail, it stops automatic resending and notifies the sender.
 
@@ -627,7 +615,7 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 
 - `/ready` returns 503: check required settings, the `BOT_DB` binding, and migrations; do not delete D1 to repair it.
 - Webhook returns 403: check that Cloudflare and Telegram use the same `WEBHOOK_SECRET`; do not simply regenerate it.
-- Missing delivery or menu commands: check `/status`, webhook errors, admin/group IDs, Bot permissions, and reply location; have the admin send `/start` privately to refresh the menu.
+- Missing delivery or menu: check Relay status, webhook errors, admin/group IDs, Bot permissions, and reply location; have the admin send `/start` privately to refresh the menu.
 
 ### What belongs in the public repository
 

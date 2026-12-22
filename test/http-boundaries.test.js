@@ -169,7 +169,7 @@ test("管理者回覆依部署語言，不依 Telegram 使用者語言", async (
   }
 });
 
-test("只有管理者可在話題群組使用 /setup 查詢群組 ID", async () => {
+test("只有管理者可在話題群組使用 /start 查詢群組 ID", async () => {
   const originalFetch = globalThis.fetch;
   let sentPayload;
   globalThis.fetch = async (_url, init) => {
@@ -186,7 +186,7 @@ test("只有管理者可在話題群組使用 /setup 查詢群組 ID", async () 
         message_thread_id: 7,
         chat: { id: -1001234567890, type: "supergroup", is_forum: true },
         from: { id: 1, is_bot: false },
-        text: "/setup"
+        text: "/start"
       }
     }, {
       BOT_TOKEN: "test-token",
@@ -199,7 +199,7 @@ test("只有管理者可在話題群組使用 /setup 查詢群組 ID", async () 
   }
 });
 
-test("已設定舊管理群組時仍可在新群組查詢 /setup", async () => {
+test("已設定舊管理群組時仍可在新群組查詢 /start", async () => {
   const originalFetch = globalThis.fetch;
   let sentPayload;
   globalThis.fetch = async (_url, init) => {
@@ -216,7 +216,7 @@ test("已設定舊管理群組時仍可在新群組查詢 /setup", async () => {
         message_thread_id: 8,
         chat: { id: -1002222222222, type: "supergroup", is_forum: true },
         from: { id: 1, is_bot: false },
-        text: "/setup"
+        text: "/start"
       }
     }, {
       BOT_TOKEN: "test-token",

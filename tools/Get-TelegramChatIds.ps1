@@ -33,7 +33,7 @@ try {
 
     $uniqueChats = @($chats | Sort-Object ChatId -Unique)
     if ($uniqueChats.Count -eq 0) {
-        Write-Warning '沒有找到群組。請先在目標群組傳送一則 /setup，再重新執行。若已註冊 Webhook，getUpdates 將無法使用。'
+        Write-Warning '沒有找到群組。請先在目標群組傳送一則 /start，再重新執行。若已註冊 Webhook，getUpdates 將無法使用。'
         return
     }
     $uniqueChats | Format-Table -AutoSize

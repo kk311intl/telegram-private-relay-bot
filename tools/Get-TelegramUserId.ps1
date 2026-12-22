@@ -16,7 +16,7 @@ try {
     if (-not $response.ok) { throw 'Telegram 無法取得更新。' }
 
     $users = @($response.result | Where-Object {
-        $_.message.chat.type -eq 'private' -and $_.message.text -match '^/id(?:@\w+)?(?:\s|$)'
+        $_.message.chat.type -eq 'private' -and $_.message.text -match '^/start(?:@\w+)?(?:\s|$)'
     } | Sort-Object update_id -Descending | ForEach-Object {
         [pscustomobject]@{
             UserId = [string]$_.message.from.id
@@ -25,7 +25,7 @@ try {
     } | Sort-Object UserId -Unique)
 
     if ($users.Count -eq 0) {
-        Write-Warning '沒有找到私聊 /id。請先用你的 Telegram 帳號對新 Bot 傳送 /id，再重新執行；已有 Webhook 的部署請從現有設定取得 ADMIN_USER_ID。'
+        Write-Warning '沒有找到私聊 /start。請先用你的 Telegram 帳號對新 Bot 傳送 /start，再重新執行；已有 Webhook 的部署請從現有設定取得 ADMIN_USER_ID。'
         return
     }
     $users | Format-Table -AutoSize

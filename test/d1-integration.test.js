@@ -124,6 +124,13 @@ function auditRequest(id, message) {
   });
 }
 
+function callbackRequest(id, query) {
+  return new Request("https://example.com/webhook", {
+    method: "POST", headers: { "X-Telegram-Bot-Api-Secret-Token": "test-secret" },
+    body: JSON.stringify({ update_id: id, callback_query: query })
+  });
+}
+
 function seedAuditUser(db) {
   db.database.exec("INSERT INTO users(user_id,first_name,topic_id,topic_card_message_id,created_at,updated_at) VALUES ('2','Test',72,0,1,1)");
 }
@@ -161,12 +168,20 @@ async function eraseAuditUser(db, messageId, userId = "2", now = Math.floor(Date
   ]);
 }
 
+const lastText = (calls) => calls.filter((call) => call.payload.text && call.method !== "answerCallbackQuery").at(-1).payload.text;
+
+// The admin's reply to one of the bot's prompts.
+function adminInput(id, action, text, { language = "zh", date = Math.floor(Date.now() / 1000) - 100, prompt = 4000, promptDate = Math.floor(Date.now() / 1000) - 110, ...extra } = {}) {
+  return { message_id: id, date, text, chat: { id: 1, type: "private" }, from: { id: 1, is_bot: false },
+    reply_to_message: { message_id: prompt, date: promptDate, from: { id: 999, is_bot: true }, text: t(language, `ask_${action}`) }, ...extra };
+}
+
 function languageCallback(messageId, data, extra = {}) {
   return { callback_query: { id: `callback-${messageId}`, from: { id: 2, is_bot: false }, data,
     message: { message_id: messageId, chat: { id: 2, type: "private" } }, ...extra } };
 }
 
-test("使用者選單只有 start；已移除指令不清資料、不改語言，也不轉送", () => withDatabaseMock(async (db) => {
+test("使用者選單只有 start；任何指令都顯示歡迎訊息，不清資料、不改語言，也不轉送", () => withDatabaseMock(async (db) => {
   seedAuditUser(db);
   db.database.exec("UPDATE users SET language = 'en', captcha_verified = 1");
   const before = await db.prepare("SELECT * FROM users").first(), calls = [];
@@ -177,10 +192,10 @@ test("使用者選單只有 start；已移除指令不清資料、不改語言�
   const env = auditEnv(db);
   for (const text of ["/forget", "/forget confirm", "/language", "/language ja"]) {
     await processUpdate({ message: userMessage(100, { text }) }, env);
-    assert.equal(calls.at(-1).payload.text, t("en", "unknownCommand"));
+    assert.equal(calls.at(-1).payload.text, t("en", "welcome"));
   }
   assert.deepEqual(await db.prepare("SELECT * FROM users").first(), before);
-  assert.equal(calls.every((call) => call.method === "sendMessage"), true);
+  assert.equal(calls.some((call) => call.method.startsWith("copy")), false);
   await processUpdate({ message: userMessage(101, { text: "/start" }) }, env);
   assert.deepEqual(calls.find((call) => call.method === "setMyCommands").payload, {
     scope: { type: "chat", chat_id: 2 }, commands: [{ command: "start", description: t("en", "userCommand_start") }]
@@ -213,14 +228,10 @@ test("三語按鈕保存用戶偏好，歡迎與指令跟隨選擇，管理端�
     assert.equal(menu.commands[0].description, t(language, "userCommand_start"));
     assert.ok(calls.some((call) => call.method === "answerCallbackQuery"));
     assert.deepEqual(calls.at(-1).payload.reply_markup, { inline_keyboard: [] });
-    await processUpdate({ message: userMessage(12, { text: "/help" }) }, { ...env });
-    assert.equal(calls.at(-1).payload.text, t(language, "userHelp"));
     await processUpdate({ message: userMessage(13, { text: "/start", from: { id: 2, is_bot: false, language_code: "fr" } }) }, { ...env });
     assert.equal(calls.at(-1).payload.text, language === "zh" ? "自訂歡迎" : t(language, "welcome"));
-    await processUpdate({ message: userMessage(14, { text: "/id" }) }, env);
-    assert.equal(calls.at(-1).payload.text, t(language, "userId") + t(language, "fieldSeparator") + "2");
-    await processUpdate({ message: adminMessage(15, "/help") }, env);
-    assert.equal(calls.at(-1).payload.text, t("zh", "adminHelpTopic"));
+    await processUpdate({ callback_query: adminTap("m:help") }, env);
+    assert.equal(calls.filter((call) => call.method === "editMessageText").at(-1).payload.text, t("zh", "adminHelpTopic"));
     assert.equal((await db.prepare("SELECT COUNT(*) n FROM message_map").first()).n, 0);
   });
 });
@@ -516,10 +527,9 @@ test("狀態摘要會顯示處理中及逾期租約", () => withDatabaseMock(asy
   let text;
   globalThis.fetch = async (url, init) => {
     if (String(url).endsWith("/getWebhookInfo")) return telegramResponse({ pending_update_count: 0 });
-    text = JSON.parse(init.body).text; return telegramResponse(true);
+    text = JSON.parse(init.body).text || text; return telegramResponse(true);
   };
-  await processUpdate({ message: { message_id: 70, chat: { id: 1, type: "private" },
-    from: { id: 1, is_bot: false }, text: "/status" } }, auditEnv(db));
+  await processUpdate({ callback_query: adminTap("m:status") }, auditEnv(db));
   assert.match(text, /處理中：1/);
   assert.match(text, /處理逾時（計入處理中）：1/);
 }));
@@ -543,22 +553,20 @@ test("三語身分卡、管理資料、狀態及 ID 提示使用一致標點", a
       const mapping = await db.prepare("SELECT target_message_id FROM message_map WHERE source_message_id = 200").first();
       const admin = (id, text, extra = {}) => ({ message_id: id, text,
         chat: { id: 1, type: "private" }, from: { id: 1, is_bot: false }, ...extra });
-      await processUpdate({ message: admin(201, "/user", {
+      await processUpdate({ message: admin(201, "/start", {
         reply_to_message: { message_id: mapping.target_message_id }
       }) }, env);
       const details = calls.at(-1).payload.text;
       assert.ok(details.includes(`User ID${separator}<code>2</code>`));
       assert.ok(details.includes(`${t(language, "status")}${separator}${t(language, "normalStatus")}`));
-      await processUpdate({ message: admin(202, "/status") }, env);
-      const status = calls.at(-1).payload.text;
+      await processUpdate({ callback_query: adminTap("m:status") }, env);
+      const status = calls.filter((call) => call.method === "editMessageText").at(-1).payload.text;
       assert.ok(status.startsWith(t(language, "adminStatus") + "\n\n"));
       for (const key of ["statusDone", "statusProcessing", "statusStalled", "statusFailed", "statusDiscarded"]) {
         assert.ok(status.includes(`${t(language, key)}${separator}0`));
       }
       assert.ok(status.includes(`${t(language, "statusPending")}${separator}3`));
-      await processUpdate({ message: userMessage(203, { text: "/id" }) }, env);
-      assert.equal(calls.at(-1).payload.text, `${t(language, "userId")}${separator}2`);
-      await processUpdate({ message: admin(204, "/setup", {
+      await processUpdate({ message: admin(204, "/start", {
         chat: { id: -1001, type: "supergroup", is_forum: true }
       }) }, env);
       assert.equal(calls.at(-1).payload.text, `${t(language, "groupId")}${separator}<code>-1001</code>`);
@@ -571,18 +579,22 @@ test("三語身分卡、管理資料、狀態及 ID 提示使用一致標點", a
   }
 });
 
-test("發給其他 Bot 的管理指令不執行，給自己的後綴仍可用", () => withDatabaseMock(async (db) => {
+test("發給其他 Bot 的指令不回應，給自己的後綴會顯示使用者卡片", () => withDatabaseMock(async (db) => {
   seedAuditUser(db);
-  globalThis.fetch = async (url) => telegramResponse(String(url).endsWith("/getMe") ? { username: "ThisRelayBot" } : true);
+  const cards = [];
+  globalThis.fetch = async (url, init) => {
+    if (String(url).endsWith("/sendMessage")) cards.push(JSON.parse(init.body));
+    return telegramResponse(String(url).endsWith("/getMe") ? { username: "ThisRelayBot" } : true);
+  };
   const env = { ...auditEnv(db), BOT_TOKEN: "test-command-token" };
   const message = { message_id: 80, chat: { id: -1001, type: "supergroup", is_forum: true },
-    from: { id: 1, is_bot: false }, message_thread_id: 72, text: "/block@AnotherBot" };
+    from: { id: 1, is_bot: false }, message_thread_id: 72, text: "/start@AnotherBot" };
   await processUpdate({ message }, env);
+  await processUpdate({ message: { ...message, text: "/start@AnotherBot!" } }, env);
+  assert.equal(cards.length, 0);
+  await processUpdate({ message: { ...message, text: "/start@ThisRelayBot" } }, env);
+  assert.deepEqual(buttonData(cards[0]), ["u:ask:2", "u:close:2"]);
   assert.equal((await db.prepare("SELECT blocked FROM users").first()).blocked, 0);
-  await processUpdate({ message: { ...message, text: "/block@AnotherBot!" } }, env);
-  assert.equal((await db.prepare("SELECT blocked FROM users").first()).blocked, 0);
-  await processUpdate({ message: { ...message, text: "/block@ThisRelayBot" } }, env);
-  assert.equal((await db.prepare("SELECT blocked FROM users").first()).blocked, 1);
 }));
 
 test("清空或移除媒體 caption 都會同步空字串", () => withDatabaseMock(async (db) => {
@@ -771,24 +783,15 @@ test("管理者 /status 顯示近 24 小時更新與 Webhook 待處理數", () =
       (4, ?, 'done', 1, ?)`)
     .bind(now, now, now, now, now, now, now - 2 * 86400, now - 2 * 86400).run();
   const env = { BOT_TOKEN: "test-token", ADMIN_USER_ID: "1", BOT_DB: db };
-  await processUpdate({ message: {
-    message_id: 5, chat: { id: 1, type: "private" },
-    from: { id: 1, is_bot: false }, text: "/status"
-  } }, env);
-  const text = calls.find((call) => call.method === "sendMessage").payload.text;
+  await processUpdate({ callback_query: adminTap("m:status") }, env);
+  const text = calls.find((call) => call.method === "editMessageText").payload.text;
   assert.match(text, /已完成：1/);
   assert.match(text, /等待重試：1/);
   assert.match(text, /停止重試：1/);
   assert.match(text, /待處理：3/);
-  await processUpdate({ message: {
-    message_id: 6, chat: { id: -1001, type: "supergroup", is_forum: true },
-    from: { id: 99, is_bot: false }, message_thread_id: 77, text: "/status"
-  } }, { ...env, ADMIN_GROUP_ID: "-1001" });
+  await processUpdate({ callback_query: groupTap("m:status", { from: { id: 99, is_bot: false } }) }, { ...env, ADMIN_GROUP_ID: "-1001" });
   assert.equal(calls.filter((call) => call.method === "getWebhookInfo").length, 1);
-  await processUpdate({ message: {
-    message_id: 7, chat: { id: -1001, type: "supergroup", is_forum: true },
-    from: { id: 1, is_bot: false }, text: "/status"
-  } }, { ...env, ADMIN_GROUP_ID: "-1001" });
+  await processUpdate({ callback_query: groupTap("m:status") }, { ...env, ADMIN_GROUP_ID: "-1001" });
   assert.equal(calls.filter((call) => call.method === "getWebhookInfo").length, 2);
 }));
 
@@ -1067,7 +1070,7 @@ test("Telegram 429 會回傳有上限的 Retry-After", () => withDatabaseMock(as
   assert.equal(response.headers.get("retry-after"), "3600");
 }));
 
-test("未知管理指令只回提示，不會誤傳給使用者", () => withDatabaseMock(async (db) => {
+test("話題內任何指令只顯示使用者卡片，不會誤傳給使用者", () => withDatabaseMock(async (db) => {
   await db.prepare(`
     INSERT INTO users(user_id, first_name, topic_id, created_at, updated_at)
     VALUES ('2', '測試者', 77, 1, 1)
@@ -1088,8 +1091,7 @@ test("未知管理指令只回提示，不會誤傳給使用者", () => withData
     }
   }, { BOT_TOKEN: "test-token", ADMIN_USER_ID: "1", ADMIN_GROUP_ID: "-1001", BOT_DB: db });
   assert.equal(calls.some((call) => call.method === "copyMessage"), false);
-  assert.equal(calls.length, 1);
-  assert.match(calls[0].payload.text, /未知指令/);
+  assert.deepEqual(buttonData(calls.at(-1).payload), ["u:ask:2", "u:close:2"]);
 }));
 
 test("管理者私訊模式會沿用最近對話，不重複產生身分標頭", () => withDatabaseMock(async (db) => {
@@ -1304,36 +1306,6 @@ test("Topic 資料卡暫時失敗後會沿用原 Topic 補送", () => withDataba
   assert.ok(user.topic_card_message_id > 0);
 }));
 
-test("三語使用者 /help 只讀取一次語言偏好，不寫入、不轉送或反覆註冊選單", async () => {
-  for (const language of ["zh", "ja", "en"]) {
-    await withDatabaseMock(async (db) => {
-      const calls = [];
-      globalThis.fetch = async (url, init) => {
-        calls.push({ method: String(url).split("/").pop(), payload: JSON.parse(init.body) });
-        return telegramResponse(true);
-      };
-      const prepare = db.prepare.bind(db);
-      let reads = 0;
-      db.prepare = (sql) => {
-        reads++;
-        assert.equal(sql, "SELECT * FROM users WHERE user_id = ?");
-        return prepare(sql);
-      };
-      await processUpdate({ message: userMessage(2000, { text: "/help" }) },
-        { ...auditEnv(db), BOT_LANGUAGE: language });
-      db.prepare = prepare;
-      assert.equal(reads, 1);
-      assert.equal(calls.length, 1);
-      assert.equal(calls[0].method, "sendMessage");
-      assert.equal(calls[0].payload.text, t(language, "userHelp"));
-      assert.doesNotMatch(calls[0].payload.text, /\/(block|unblock|status)\b/);
-      assert.equal((await db.prepare("SELECT COUNT(*) AS total FROM users").first()).total, 0);
-      await processUpdate({ message: userMessage(2001, { text: "/start" }) }, auditEnv(db));
-      assert.equal(calls.filter((call) => call.method === "setMyCommands").length, 1);
-    });
-  }
-});
-
 test("預設使用者選單按部署語言註冊，語言選項標示三語且管理指令不外洩", async () => {
   for (const language of ["zh", "ja", "en"]) {
     await withDatabaseMock(async (db) => {
@@ -1349,8 +1321,6 @@ test("預設使用者選單按部署語言註冊，語言選項標示三語且�
       assert.deepEqual(userMenu.payload.commands, ["start"].map((command) => ({
         command, description: t(language, `userCommand_${command}`)
       })));
-      assert.equal(menus.filter((call) => call.payload.commands.some((item) => item.command === "block"))
-        .every((call) => call.payload.scope.user_id === 1 || call.payload.scope.chat_id === "1"), true);
     });
   }
 });
@@ -1365,7 +1335,6 @@ test("管理者未指定回覆或回覆過期對照時，明確提示未送出�
   const cases = [
     [false, adminMessage(2020, "未選擇回覆"), "replyRequired"],
     [false, adminMessage(2021, "過期對照", { reply_to_message: { message_id: 999 } }), "replyUnavailable"],
-    [false, adminMessage(2022, "/block", { reply_to_message: { message_id: 999 } }), "replyUnavailable"],
     [true, adminMessage(2023, "錯誤位置"), "topicRequired"],
     [true, adminMessage(2024, "群組一般訊息", {
       chat: { id: -1001, type: "supergroup", is_forum: true }
@@ -1528,7 +1497,7 @@ test("話題重開前重新檢查清除與封鎖狀態，不為舊工作恢復�
   assert.equal((await db.prepare("SELECT COUNT(*) AS total FROM message_map").first()).total, 0);
 }));
 
-test("/status 排除自身，從既有索引取得最近轉送及簡短失敗原因", async () => {
+test("處理狀態排除自身，從既有索引取得最近轉送及簡短失敗原因", async () => {
   for (const language of ["zh", "ja", "en"]) {
     await withDatabaseMock(async (db) => {
       seedAuditUser(db);
@@ -1546,10 +1515,10 @@ test("/status 排除自身，從既有索引取得最近轉送及簡短失敗原
       };
       const sql = [], prepare = db.prepare.bind(db);
       db.prepare = (query) => { sql.push(query); return prepare(query); };
-      const response = await worker.fetch(auditRequest(8103, adminMessage(2100, "/status")),
+      const response = await worker.fetch(callbackRequest(8103, adminTap("m:status")),
         { ...auditEnv(db), BOT_LANGUAGE: language });
       assert.equal(response.status, 200);
-      const text = calls.at(-1).payload.text, separator = t(language, "fieldSeparator");
+      const text = lastText(calls), separator = t(language, "fieldSeparator");
       assert.ok(text.includes(`${t(language, "statusProcessing")}${separator}0`));
       assert.ok(text.includes(`${t(language, "statusFailed")}${separator}1`));
       assert.ok(text.includes(`${t(language, "statusDiscarded")}${separator}1`));
@@ -1566,15 +1535,15 @@ test("/status 排除自身，從既有索引取得最近轉送及簡短失敗原
   }
 });
 
-test("無異常時 /status 只做兩次唯讀查詢，無轉送記錄時不誤報時間", () => withDatabaseMock(async (db) => {
+test("無異常時處理狀態只做兩次唯讀查詢，無轉送記錄時不誤報時間", () => withDatabaseMock(async (db) => {
   const sql = [], prepare = db.prepare.bind(db);
   db.prepare = (query) => { sql.push(query); return prepare(query); };
   let text;
   globalThis.fetch = async (url, init) => {
     if (String(url).endsWith("/getWebhookInfo")) return telegramResponse({ pending_update_count: 0 });
-    text = JSON.parse(init.body).text; return telegramResponse(true);
+    text = JSON.parse(init.body).text || text; return telegramResponse(true);
   };
-  await processUpdate({ message: adminMessage(2110, "/status") }, auditEnv(db));
+  await processUpdate({ callback_query: adminTap("m:status") }, auditEnv(db));
   assert.equal(sql.length, 2);
   assert.ok(sql.every((query) => /^\s*SELECT/.test(query)));
   assert.ok(text.includes(t("zh", "statusNoRelay")));
@@ -1613,31 +1582,31 @@ async function storedKeywords(db) {
   return JSON.parse((await db.prepare("SELECT blocked_keywords FROM bot_settings").first()).blocked_keywords);
 }
 
-test("管理者私訊可一次加入多個關鍵字，去重並可移除，設定跨請求保留", () => withDatabaseMock(async (db) => {
+test("管理者可一次輸入多個關鍵字，去重並可移除，設定跨請求保留", () => withDatabaseMock(async (db) => {
   const env = auditEnv(db), calls = [];
   globalThis.fetch = recordCalls(calls);
-  await processUpdate({ message: adminMessage(10, "/keywords") }, env);
-  assert.equal(calls.at(-1).payload.text, t("zh", "keywordsEmpty") + "\n\n" + t("zh", "keywordsControls"));
-  await processUpdate({ message: adminMessage(11, "/keywords add 加群, ＶＩＰ 福利 ,代 理,,") }, env);
+  await processUpdate({ callback_query: adminTap("m:keywords") }, env);
+  assert.equal(lastText(calls), t("zh", "keywordsEmpty") + "\n\n" + t("zh", "keywordsControls"));
+  await processUpdate({ message: adminInput(11, "keywords_add", "加群, ＶＩＰ 福利 ,代 理,,") }, env);
   assert.deepEqual(await storedKeywords(db), ["加群", "VIP 福利", "代 理"]);
   assert.equal(calls.at(-1).payload.text, t("zh", "keywordsList").replace("{count}", 3)
     + "\n加群, VIP 福利, 代 理\n\n" + t("zh", "keywordsControls"));
-  await processUpdate({ message: adminMessage(12, "/keywords add vip  福利，新詞") }, env);
+  await processUpdate({ message: adminInput(12, "keywords_add", "vip  福利，新詞") }, env);
   assert.deepEqual(await storedKeywords(db), ["加群", "VIP 福利", "代 理", "新詞"]);
-  await processUpdate({ message: adminMessage(13, "/keywords del 代 理, 不存在") }, env);
+  await processUpdate({ message: adminInput(13, "keywords_del", "代 理, 不存在") }, env);
   assert.deepEqual(await storedKeywords(db), ["加群", "VIP 福利", "新詞"]);
-  await processUpdate({ message: adminMessage(14, "/keywords add " + "長".repeat(31)) }, env);
-  assert.ok(calls.at(-1).payload.text.startsWith(t("zh", "keywordsLimit").replace("{max}", 100).replace("{length}", 30)));
-  await processUpdate({ message: adminMessage(15, "/keywords add " + Array.from({ length: 98 }, (_, i) => `w${i}`).join(",")) }, env);
+  await processUpdate({ message: adminInput(14, "keywords_add", "長".repeat(31)) }, env);
+  assert.ok(lastText(calls).startsWith("⚠️ " + t("zh", "keywordsLimit").replace("{max}", 100).replace("{length}", 30)));
+  await processUpdate({ message: adminInput(15, "keywords_add", Array.from({ length: 98 }, (_, i) => `w${i}`).join(",")) }, env);
   assert.equal((await storedKeywords(db)).length, 3);
-  assert.equal((await db.prepare("SELECT keywords_message_id FROM bot_settings").first()).keywords_message_id, 13);
+  assert.equal((await db.prepare("SELECT keywords_message_id FROM bot_settings").first()).keywords_message_id % 1000, 13);
   assert.equal((await db.prepare("SELECT COUNT(*) n FROM users").first()).n, 0);
 }));
 
 test("命中關鍵字不轉送、不回覆並自動封鎖；未命中照常轉送且無驗證", () => withDatabaseMock(async (db) => {
   const env = auditEnv(db), calls = [];
   globalThis.fetch = recordCalls(calls);
-  await processUpdate({ message: adminMessage(10, "/keywords add 加群,vip福利,ad") }, env);
+  await processUpdate({ message: adminInput(10, "keywords_add", "加群,vip福利,ad") }, env);
   calls.length = 0;
   await processUpdate({ message: userMessage(20, { chat: { id: 3, type: "private" },
     from: { id: 3, is_bot: false, first_name: "正常" }, text: "你好，想詢問合作，my address 在這" }) }, env);
@@ -1659,7 +1628,7 @@ test("命中關鍵字不轉送、不回覆並自動封鎖；未命中照常轉�
   Date.now = () => (user.blocked_notice_at + 3601) * 1000;
   await processUpdate({ message: userMessage(33, { text: "一小時後" }) }, env);
   assert.deepEqual(calls.map((call) => call.payload.text), [t("zh", "blockedNotice")]);
-  await processUpdate({ message: adminMessage(40, "/unblock 2") }, env);
+  await processUpdate({ callback_query: adminTap("u:drop:2:0") }, env);
   await processUpdate({ message: userMessage(41, { text: "誤判後再聯絡" }) }, env);
   assert.equal(calls.at(-1).method, "copyMessage");
 }));
@@ -1668,7 +1637,7 @@ test("已轉送訊息編輯成關鍵字時不同步並封鎖，通知只發一�
   seedAuditUser(db);
   const env = { ...auditEnv(db), MESSAGE_INTERVAL_SECONDS: "0" }, calls = [];
   globalThis.fetch = recordCalls(calls);
-  await processUpdate({ message: adminMessage(10, "/keywords add 加群") }, env);
+  await processUpdate({ message: adminInput(10, "keywords_add", "加群") }, env);
   await processUpdate({ message: userMessage(20, { text: "正常內容" }) }, env);
   calls.length = 0;
   await processUpdate({ edited_message: userMessage(20, { text: "改成加群連結" }) }, env);
@@ -1693,7 +1662,7 @@ test("關鍵字名單每個暖 Worker 每分鐘最多讀一次，管理者修改
     await processUpdate({ message: userMessage(id, { text: `正常聯絡 ${id}` }) }, env);
   }
   assert.equal(reads.length, 1);
-  await processUpdate({ message: adminMessage(13, "/keywords add 廣告詞") }, env);
+  await processUpdate({ message: adminInput(13, "keywords_add", "廣告詞") }, env);
   reads.length = 0;
   now += 3000;
   await processUpdate({ message: userMessage(14, { text: "這是廣告詞" }) }, env);
@@ -1705,36 +1674,43 @@ test("關鍵字名單每個暖 Worker 每分鐘最多讀一次，管理者修改
   assert.equal(reads.length, 1);
 }));
 
-test("舊設定指令重試不覆蓋較新設定；管理者在群組 General 或話題也能修改，其他人、編輯與其他 Bot 的指令不能", () => withDatabaseMock(async (db) => {
-  const env = { ...auditEnv(db), BOT_TOKEN: "keyword-scope-test" };
+test("舊輸入重試不覆蓋較新設定；General 與話題也能輸入，其他人、編輯、過期或轉送內容不算輸入", () => withDatabaseMock(async (db) => {
+  const env = auditEnv(db);
   let fail = true;
   const calls = [];
   globalThis.fetch = async (url, init) => {
-    if (String(url).endsWith("/getMe")) return telegramResponse({ username: "ThisRelayBot" });
     if (fail) { fail = false; return telegramResponse(false, 500); }
     calls.push({ method: String(url).split("/").pop(), payload: JSON.parse(init.body) });
     return telegramResponse({ message_id: 700 });
   };
+  const now = Math.floor(Date.now() / 1000);
   const send = (id, message) => worker.fetch(auditRequest(id, message), env);
-  const group = (id, text, extra = {}) => adminMessage(id, text, { chat: { id: -1001, type: "supergroup", is_forum: true }, ...extra });
-  const old = () => send(9200, adminMessage(10, "/keywords add 舊詞"));
+  const group = { chat: { id: -1001, type: "supergroup", is_forum: true } };
+  const old = () => send(9200, adminInput(10, "keywords_add", "舊詞"));
   assert.equal((await old()).status, 500);
-  assert.equal((await send(9201, adminMessage(11, "/keywords del 舊詞"))).status, 200);
+  assert.equal((await send(9201, adminInput(11, "keywords_del", "舊詞"))).status, 200);
   assert.equal((await old()).status, 200);
   assert.deepEqual(await storedKeywords(db), []);
-  await send(9202, userMessage(20, { text: "/keywords add 用戶詞" }));
-  await send(9203, group(21, "/keywords add 他人詞", { from: { id: 5, is_bot: false } }));
-  await processUpdate({ edited_message: adminMessage(22, "/keywords add 編輯詞") }, env);
-  await send(9204, adminMessage(23, "/keywords@AnotherBot add 他人詞"));
+  await send(9202, { ...adminInput(20, "keywords_add", "用戶詞"), from: { id: 2, is_bot: false }, chat: { id: 2, type: "private" } });
+  await send(9203, { ...adminInput(21, "keywords_add", "他人詞"), ...group, from: { id: 5, is_bot: false } });
+  await processUpdate({ edited_message: adminInput(22, "keywords_add", "編輯詞") }, env);
+  await processUpdate({ edited_message: adminInput(22, "keywords_add", "編輯詞") }, auditEnv(db, false));
+  await send(9204, adminInput(23, "keywords_add", "過期詞", { date: now + 7200 }));
+  assert.ok(lastText(calls).startsWith("⚠️ " + t("zh", "inputExpired")));
+  // A stranger can send the prompt's exact text; replying to the relayed copy must not change settings.
+  db.database.exec("INSERT INTO message_map VALUES ('2',90,'1',4999,'2',1)");
+  await processUpdate({ message: adminInput(24, "keywords_add", "轉送詞", { prompt: 4999 }) }, auditEnv(db, false));
   assert.deepEqual(await storedKeywords(db), []);
-  await send(9205, adminMessage(24, "/keywords@ThisRelayBot ADD 本人詞"));
-  // Group message_ids are smaller than private ones; update_id still orders the commands correctly.
+  await send(9205, adminInput(25, "keywords_add", undefined, { sticker: {} }));
+  assert.ok(lastText(calls).startsWith("⚠️ " + t("zh", "inputTextOnly")));
+  await send(9206, adminInput(26, "keywords_add", "/start"));
+  assert.equal(lastText(calls), t("zh", "adminReadyTopic"));
   calls.length = 0;
-  await send(9206, group(3, "/keywords add 群組詞"));
-  await send(9207, group(4, "/keywords add 話題詞", { message_thread_id: 72, is_topic_message: true }));
-  assert.deepEqual(await storedKeywords(db), ["本人詞", "群組詞", "話題詞"]);
+  await send(9207, adminInput(3, "keywords_add", "群組詞", group));
+  await send(9208, adminInput(4, "keywords_add", "話題詞", { ...group, message_thread_id: 77, is_topic_message: true }));
+  assert.deepEqual(await storedKeywords(db), ["群組詞", "話題詞"]);
   assert.deepEqual(calls.map((call) => [call.payload.chat_id, call.payload.message_thread_id]),
-    [[-1001, undefined], [-1001, 72]]);
+    [[-1001, undefined], [-1001, 77]]);
 }));
 
 test("三語管理選單只留 /start 入口，所有設定面板都能從按鈕到達並返回", async () => {
@@ -1745,12 +1721,11 @@ test("三語管理選單只留 /start 入口，所有設定面板都能從按鈕
     const menus = calls.filter((call) => call.method === "setMyCommands");
     assert.deepEqual(menus.slice(0, 2).map((call) => call.payload.scope), [{ type: "chat", chat_id: "1" }, { type: "chat_member", chat_id: "-1001", user_id: 1 }]);
     for (const call of menus) for (const item of call.payload.commands) {
-      assert.ok(item.description && !item.description.startsWith("command_"), item.command);
+      assert.ok(item.command === "start" && item.description && !item.description.startsWith("menu_"));
     }
-    for (const command of ["/filters", "/blocked", "/unblock USER_ID", "/status", "/start"]) {
-      assert.ok(t(language, "adminHelpTopic").includes(command));
-      assert.ok(t(language, "adminHelpDirect").includes(command));
-    }
+    await processUpdate({ message: adminInput(11, "keywords_add", "詞", { language }) }, env);
+    await processUpdate({ message: adminInput(12, "patterns_add", "x+", { language }) }, env);
+    await processUpdate({ message: adminInput(13, "reply", "再見", { language }) }, env);
     // Walk every panel from the main one: each has to render, fit Telegram's limits and lead back.
     const pending = ["m:main"], seen = new Set();
     while (pending.length) {
@@ -1765,11 +1740,16 @@ test("三語管理選單只留 /start 入口，所有設定面板都能從按鈕
       for (const item of buttons) {
         assert.ok(Buffer.byteLength(item.callback_data) <= 64 && !/[{}]|undefined/.test(item.text), item.text);
         if (item.callback_data.startsWith("m:")) pending.push(item.callback_data);
+        if (item.callback_data.startsWith("i:")) {
+          await processUpdate({ callback_query: adminTap(item.callback_data) }, env);
+          const prompt = calls.filter((call) => call.method === "sendMessage").at(-1).payload;
+          assert.deepEqual([prompt.text, prompt.reply_markup], [t(language, `ask_${item.callback_data.slice(2)}`), { force_reply: true }]);
+        }
       }
       if (data !== "m:main") assert.ok(panel.reply_markup.inline_keyboard.at(-1)[0].text.startsWith("↩️ "), data);
     }
-    assert.deepEqual([...seen].sort(), ["ai", "blocked", "filters", "help", "keywords", "main", "regex", "reply", "status", "types"].map((name) => `m:${name}`));
-    assert.doesNotMatch(t(language, "userHelp"), /captcha|驗證|確認|check/i);
+    assert.deepEqual([...seen].sort(), ["ai", "blocked", "filters", "help", "keywords", "keywords_clear", "main", "patterns_clear",
+      "regex", "reply", "status", "types"].map((name) => `m:${name}`));
   });
 });
 
@@ -1814,7 +1794,7 @@ test("自動封鎖通知含關鍵字、時間、名稱、使用者名稱與 ID�
   const env = { ...auditEnv(db, false), TIME_ZONE: "Asia/Tokyo" }, calls = [];
   globalThis.fetch = recordCalls(calls);
   Date.now = () => Date.UTC(2026, 10, 15, 10, 2, 3);
-  await processUpdate({ message: adminMessage(10, "/keywords add 加群") }, env);
+  await processUpdate({ message: adminInput(10, "keywords_add", "加群") }, env);
   calls.length = 0;
   const spam = (id) => userMessage(id, { text: "快來加群", from: { id: 2, is_bot: false,
     first_name: "<廣告>", last_name: "帳號", username: "spam_user" } });
@@ -1829,32 +1809,28 @@ test("自動封鎖通知含關鍵字、時間、名稱、使用者名稱與 ID�
     `${t("zh", "blockedAt")}：2026-11-15 19:02:03 (Asia/Tokyo)`,
     `${t("zh", "name")}：&lt;廣告&gt; 帳號`,
     `${t("zh", "username")}：@spam_user`,
-    "User ID：<code>2</code>",
-    `${t("zh", "unblockHint")}：<code>/unblock 2</code>`
+    "User ID：<code>2</code>"
   ].join("\n"));
   assert.equal(formatDateTime(0, {}), "1970-01-01 00:00:00 (UTC)");
 }));
 
-test("通知可用 /blocknotice 關閉並保留；關閉後仍封鎖；通知失敗不影響封鎖或重試", () => withDatabaseMock(async (db) => {
+test("通知可用按鈕關閉並保留；關閉後仍封鎖；通知失敗不影響封鎖或重試", () => withDatabaseMock(async (db) => {
   const env = auditEnv(db), calls = [];
   globalThis.fetch = recordCalls(calls);
-  await processUpdate({ message: adminMessage(10, "/blocknotice") }, env);
-  assert.ok(calls.at(-1).payload.text.startsWith(t("zh", "blockNoticeOn") + "\n\n" + t("zh", "blockNoticeTopic")));
-  await processUpdate({ message: adminMessage(11, "/blocknotice off") }, env);
-  assert.ok(calls.at(-1).payload.text.startsWith(t("zh", "blockNoticeOff")));
-  await processUpdate({ message: adminMessage(12, "/keywords add 加群") }, env);
+  await processUpdate({ message: adminInput(12, "keywords_add", "加群") }, env);
+  await processUpdate({ callback_query: adminTap("s:notice:0") }, env);
   calls.length = 0;
   await processUpdate({ message: userMessage(20, { text: "加群" }) }, env);
   assert.deepEqual(calls, []);
-  assert.equal((await db.prepare("SELECT blocked FROM users WHERE user_id = '2'").first()).blocked, 1);
-  await processUpdate({ message: adminMessage(9, "/blocknotice on") }, env);
-  assert.equal((await db.prepare("SELECT block_notice FROM bot_settings").first()).block_notice, 0);
-  await processUpdate({ message: adminMessage(13, "/blocknotice on") }, env);
+  assert.equal(await isBlocked(db), 1);
+  await new Promise((resolve) => setTimeout(resolve, 2));
+  await processUpdate({ callback_query: adminTap("s:notice:1") }, env);
+  assert.equal((await db.prepare("SELECT block_notice FROM bot_settings").first()).block_notice, 1);
   globalThis.fetch = async () => telegramResponse(false, 403, "Forbidden: bot is not a member");
   const response = await worker.fetch(auditRequest(9300, userMessage(30, {
     chat: { id: 3, type: "private" }, from: { id: 3, is_bot: false }, text: "加群" })), env);
   assert.equal(response.status, 200);
-  assert.equal((await db.prepare("SELECT blocked FROM users WHERE user_id = '3'").first()).blocked, 1);
+  assert.equal(await isBlocked(db, "3"), 1);
 }));
 
 test("隱藏連結、按鈕、顯示名稱與轉貼來源含關鍵字也會封鎖", async () => {
@@ -1868,31 +1844,31 @@ test("隱藏連結、按鈕、顯示名稱與轉貼來源含關鍵字也會封�
   for (const extra of cases) await withDatabaseMock(async (db) => {
     const env = auditEnv(db), calls = [];
     globalThis.fetch = recordCalls(calls);
-    await processUpdate({ message: adminMessage(10, "/keywords add vip") }, env);
+    await processUpdate({ message: adminInput(10, "keywords_add", "vip") }, env);
     await processUpdate({ message: userMessage(20, extra) }, env);
     assert.equal((await db.prepare("SELECT blocked FROM users WHERE user_id = '2'").first())?.blocked, 1, JSON.stringify(extra));
     assert.equal(calls.some((call) => call.method.startsWith("copy")), false);
   });
 });
 
-test("/keywords clear 清空名單；/blocked 依時間列出封鎖者並可解除", () => withDatabaseMock(async (db) => {
+test("清空名單；封鎖清單依時間列出封鎖者並可解除", () => withDatabaseMock(async (db) => {
   const env = { ...auditEnv(db), TIME_ZONE: "UTC" }, calls = [];
   globalThis.fetch = recordCalls(calls);
-  await processUpdate({ message: adminMessage(10, "/blocked") }, env);
-  assert.equal(calls.at(-1).payload.text, t("zh", "blockedListEmpty"));
-  await processUpdate({ message: adminMessage(11, "/keywords add 甲,乙") }, env);
-  await processUpdate({ message: adminMessage(12, "/keywords clear") }, env);
+  await processUpdate({ callback_query: adminTap("m:blocked") }, env);
+  assert.equal(lastText(calls), t("zh", "blockedListEmpty"));
+  await processUpdate({ message: adminInput(11, "keywords_add", "甲,乙") }, env);
+  await processUpdate({ callback_query: adminTap("s:keywords_clear:1") }, env);
   assert.deepEqual(await storedKeywords(db), []);
-  assert.ok(calls.at(-1).payload.text.startsWith(t("zh", "keywordsEmpty")));
+  assert.ok(lastText(calls).startsWith(t("zh", "keywordsEmpty")));
   db.database.exec(`INSERT INTO users(user_id,username,first_name,blocked,created_at,updated_at) VALUES
     ('5','old_one','舊<封鎖>',1,1,1700000000),('6',NULL,'',1,1,1800000000),('7','ok','正常',0,1,1900000000)`);
-  await processUpdate({ message: adminMessage(13, "/blocked") }, env);
-  const list = calls.at(-1).payload;
+  await processUpdate({ callback_query: adminTap("m:blocked") }, env);
+  const list = calls.filter((call) => call.method === "editMessageText").at(-1).payload;
   assert.equal(list.parse_mode, "HTML");
   assert.deepEqual(list.text.split("\n"), [
     `${t("zh", "blockedList")}：2`, "",
-    `<code>6</code> · ${t("zh", "notProvided")} · 2027-01-15 08:00`,
-    "<code>5</code> · 舊&lt;封鎖&gt; · @old_one · 2023-11-14 22:13", "",
+    `1. <code>6</code> · ${t("zh", "notProvided")} · 2027-01-15 08:00`,
+    "2. <code>5</code> · 舊&lt;封鎖&gt; · @old_one · 2023-11-14 22:13", "",
     t("zh", "blockedListHint")
   ]);
 }));
@@ -1958,8 +1934,8 @@ test("群組失效期間管理者在私訊回覆與編輯會送回使用者；�
   assert.deepEqual([calls.at(-1).method, calls.at(-1).payload.chat_id], ["copyMessage", "2"]);
   await processUpdate({ edited_message: adminMessage(50, "收到了", { reply_to_message: { message_id: relayed.target_message_id } }) }, env);
   assert.deepEqual([calls.at(-1).method, calls.at(-1).payload.chat_id, calls.at(-1).payload.text], ["editMessageText", "2", "收到了"]);
-  await processUpdate({ message: adminMessage(51, "/user", { reply_to_message: { message_id: relayed.target_message_id } }) }, env);
-  assert.ok(calls.at(-1).payload.text.includes("<code>2</code>"));
+  await processUpdate({ message: adminMessage(51, "/start", { reply_to_message: { message_id: relayed.target_message_id } }) }, env);
+  assert.ok(lastText(calls).includes("<code>2</code>"));
   await processUpdate({ message: adminMessage(52, "沒有回覆") }, env);
   assert.equal(calls.at(-1).payload.text, t("zh", "topicRequired"));
   await processUpdate({ message: adminMessage(53, "回覆提示", { reply_to_message: { message_id: 1 } }) }, env);
@@ -1983,7 +1959,7 @@ test("群組失效時相簿整組改轉私訊並保存每則對照", () => withD
 test("General 無法發送時封鎖通知改發管理者私訊；暫時錯誤與話題刪除不觸發備援", () => withDatabaseMock(async (db) => {
   const env = auditEnv(db), calls = [];
   globalThis.fetch = recordCalls(calls);
-  await processUpdate({ message: adminMessage(10, "/keywords add 加群") }, env);
+  await processUpdate({ message: adminInput(10, "keywords_add", "加群") }, env);
   calls.length = 0;
   globalThis.fetch = groupDownFetch(calls, "Bad Request: TOPIC_CLOSED", 400);
   await processUpdate({ message: userMessage(20, { text: "加群" }) }, env);
@@ -2022,7 +1998,7 @@ function adminTopicMessage(messageId, text, topicId) {
 test("管理者回覆過或手動解封後，該使用者不再比對關鍵字", () => withDatabaseMock(async (db) => {
   const env = { ...auditEnv(db), MESSAGE_INTERVAL_SECONDS: "0" }, calls = [];
   globalThis.fetch = recordCalls(calls);
-  await processUpdate({ message: adminMessage(10, "/keywords add 加群") }, env);
+  await processUpdate({ message: adminInput(10, "keywords_add", "加群") }, env);
   await processUpdate({ message: userMessage(20, { text: "你好" }) }, env);
   const { topic_id: topicId } = await db.prepare("SELECT topic_id FROM users WHERE user_id = '2'").first();
   assert.equal((await db.prepare("SELECT keyword_exempt FROM users WHERE user_id = '2'").first()).keyword_exempt, 0);
@@ -2033,11 +2009,11 @@ test("管理者回覆過或手動解封後，該使用者不再比對關鍵字",
   assert.equal(calls.at(-1).method, "copyMessage");
   assert.equal((await db.prepare("SELECT blocked FROM users WHERE user_id = '2'").first()).blocked, 0);
 
-  // A keyword block followed by /unblock also trusts the user.
+  // A keyword block followed by an unblock also trusts the user.
   const other = (id, text) => userMessage(id, { chat: { id: 3, type: "private" }, from: { id: 3, is_bot: false }, text });
   await processUpdate({ message: other(40, "加群") }, env);
   assert.equal((await db.prepare("SELECT blocked FROM users WHERE user_id = '3'").first()).blocked, 1);
-  await processUpdate({ message: adminMessage(11, "/unblock 3") }, env);
+  await processUpdate({ callback_query: adminTap("u:drop:3:0") }, env);
   calls.length = 0;
   await processUpdate({ message: other(41, "我說的加群是公司群") }, env);
   assert.ok(calls.some((call) => call.method === "copyMessage"));
@@ -2045,29 +2021,29 @@ test("管理者回覆過或手動解封後，該使用者不再比對關鍵字",
   assert.deepEqual({ ...row }, { blocked: 0, keyword_exempt: 1 });
 }));
 
-test("/blockreply 自訂封鎖當下的回覆，off 改回不回覆", () => withDatabaseMock(async (db) => {
+test("自訂封鎖當下的回覆，可關閉改回不回覆", () => withDatabaseMock(async (db) => {
   const env = auditEnv(db), calls = [];
   globalThis.fetch = recordCalls(calls);
-  await processUpdate({ message: adminMessage(10, "/keywords add 加群") }, env);
-  await processUpdate({ message: adminMessage(11, "/blockreply") }, env);
-  assert.ok(calls.at(-1).payload.text.startsWith(t("zh", "blockReplyEmpty")));
-  await processUpdate({ message: adminMessage(12, "/blockreply 廣告就免了\n慢走不送") }, env);
-  assert.ok(calls.at(-1).payload.text.startsWith(`${t("zh", "blockReplyCurrent")}\n廣告就免了\n慢走不送`));
-  await processUpdate({ message: adminMessage(13, `/blockreply ${"長".repeat(1001)}`) }, env);
-  assert.ok(calls.at(-1).payload.text.startsWith(t("zh", "blockReplyLimit").replace("{max}", 1000)));
+  await processUpdate({ message: adminInput(10, "keywords_add", "加群") }, env);
+  await processUpdate({ callback_query: adminTap("m:reply") }, env);
+  assert.ok(lastText(calls).startsWith(t("zh", "blockReplyEmpty")));
+  await processUpdate({ message: adminInput(12, "reply", "廣告就免了\n慢走不送") }, env);
+  assert.ok(lastText(calls).startsWith(`${t("zh", "blockReplyCurrent")}\n廣告就免了\n慢走不送`));
+  await processUpdate({ message: adminInput(13, "reply", "長".repeat(1001)) }, env);
+  assert.ok(lastText(calls).startsWith("⚠️ " + t("zh", "blockReplyLimit").replace("{max}", 1000)));
   calls.length = 0;
   await processUpdate({ message: userMessage(20, { text: "加群送福利" }) }, env);
   await processUpdate({ message: userMessage(21, { text: "加群加群" }) }, env);
   const toUser = calls.filter((call) => call.payload.chat_id === 2);
   assert.deepEqual(toUser.map((call) => call.payload.text), ["廣告就免了\n慢走不送"]);
 
-  await processUpdate({ message: adminMessage(14, "/blockreply off") }, env);
-  assert.ok(calls.at(-1).payload.text.startsWith(t("zh", "blockReplyEmpty")));
+  await processUpdate({ callback_query: adminTap("s:reply:0") }, env);
+  assert.ok(lastText(calls).startsWith(t("zh", "blockReplyEmpty")));
   calls.length = 0;
   await processUpdate({ message: userMessage(30, { chat: { id: 3, type: "private" }, from: { id: 3, is_bot: false }, text: "加群" }) }, env);
   assert.equal(calls.some((call) => call.payload.chat_id === 3), false);
   // An older, retried command cannot overwrite the newer setting.
-  await processUpdate({ message: adminMessage(12, "/blockreply 舊設定") }, env);
+  await processUpdate({ message: adminInput(12, "reply", "舊設定") }, env);
   assert.equal((await db.prepare("SELECT keyword_reply FROM bot_settings").first()).keyword_reply, null);
 }));
 
@@ -2091,7 +2067,7 @@ const groupTap = (data, extra = {}) => adminTap(data, {
   message: { message_id: 501, chat: { id: -1001, type: "supergroup", is_forum: true } }, ...extra });
 const isBlocked = async (db, id = "2") => (await db.prepare("SELECT blocked FROM users WHERE user_id = ?").bind(id).first())?.blocked;
 
-test("投票、待辦清單、帶按鈕的訊息與聯絡人名片預設直接封鎖，可用 /blocktypes 關閉；回覆過的人不受影響", async () => {
+test("投票、待辦清單、帶按鈕的訊息與聯絡人名片預設直接封鎖，可用按鈕關閉；回覆過的人不受影響", async () => {
   const cases = [
     ["poll", { poll: { question: "q", options: [] } }],
     ["checklist", { checklist: { title: "t", tasks: [] } }],
@@ -2103,18 +2079,24 @@ test("投票、待辦清單、帶按鈕的訊息與聯絡人名片預設直接�
     globalThis.fetch = recordCalls(calls);
     await processUpdate({ message: userMessage(20, extra) }, env);
     assert.equal(await isBlocked(db), 1, type);
-    assert.ok(calls.at(-1).payload.text.includes(`${t("zh", "matchedType")}：${t("zh", `type_${type}`)}`));
+    assert.ok(lastText(calls).includes(`${t("zh", "matchedType")}：${t("zh", `type_${type}`)}`));
     assert.equal(calls.some((call) => call.method.startsWith("copy")), false);
   });
   await withDatabaseMock(async (db) => {
     const env = { ...auditEnv(db), MESSAGE_INTERVAL_SECONDS: "0" }, calls = [];
     globalThis.fetch = recordCalls(calls);
-    await processUpdate({ message: adminMessage(10, "/blocktypes off contact，poll") }, env);
-    assert.deepEqual(calls.at(-1).payload.reply_markup.inline_keyboard.flat().map((item) => item.text.slice(0, 1)),
+    for (const type of ["contact", "poll"]) {
+      await processUpdate({ callback_query: adminTap(`s:type_${type}:0`) }, env);
+      await new Promise((resolve) => setTimeout(resolve, 2));
+    }
+    assert.deepEqual(calls.filter((call) => call.method === "editMessageText").at(-1).payload.reply_markup.inline_keyboard.flat().map((item) => item.text.slice(0, 1)),
       ["⬜", "✅", "✅", "⬜", "↩"]);
     await processUpdate({ message: userMessage(20, cases[3][1]) }, env);
     assert.notEqual(await isBlocked(db), 1);
-    await processUpdate({ message: adminMessage(11, "/blocktypes on all") }, env);
+    for (const type of ["contact", "poll"]) {
+      await processUpdate({ callback_query: adminTap(`s:type_${type}:1`) }, env);
+      await new Promise((resolve) => setTimeout(resolve, 2));
+    }
     assert.deepEqual(JSON.parse((await db.prepare("SELECT blocked_types FROM bot_settings").first()).blocked_types),
       ["poll", "checklist", "buttons", "contact"]);
     db.database.exec("UPDATE users SET keyword_exempt = 1 WHERE user_id = '2'");
@@ -2125,26 +2107,26 @@ test("投票、待辦清單、帶按鈕的訊息與聯絡人名片預設直接�
   });
 });
 
-test("/regex 驗證語法與上限，命中變形字也會封鎖，可依編號移除與清空", () => withDatabaseMock(async (db) => {
+test("正則驗證語法與上限，命中變形字也會封鎖，可依編號移除與清空", () => withDatabaseMock(async (db) => {
   const env = auditEnv(db), calls = [];
   globalThis.fetch = recordCalls(calls);
   const stored = async () => JSON.parse((await db.prepare("SELECT spam_patterns FROM bot_settings").first()).spam_patterns);
-  await processUpdate({ message: adminMessage(10, "/regex add 加\\s*[v微薇]") }, env);
-  await processUpdate({ message: adminMessage(11, "/regex add (unclosed") }, env);
-  assert.ok(calls.at(-1).payload.text.startsWith(t("zh", "patternInvalid").replace("{length}", 200)));
-  await processUpdate({ message: adminMessage(12, "/regex add u\\s*s\\s*d\\s*t") }, env);
+  await processUpdate({ message: adminInput(10, "patterns_add", "加\\s*[v微薇]") }, env);
+  await processUpdate({ message: adminInput(11, "patterns_add", "(unclosed") }, env);
+  assert.ok(lastText(calls).startsWith("⚠️ " + t("zh", "patternInvalid").replace("{length}", 200)));
+  await processUpdate({ message: adminInput(12, "patterns_add", "u\\s*s\\s*d\\s*t") }, env);
   assert.deepEqual(await stored(), ["加\\s*[v微薇]", "u\\s*s\\s*d\\s*t"]);
-  assert.ok(calls.at(-1).payload.text.includes("2. u\\s*s\\s*d\\s*t"));
+  assert.ok(lastText(calls).includes("2. u\\s*s\\s*d\\s*t"));
   await processUpdate({ message: userMessage(20, { text: "有需要請加 Ｖ 聊" }) }, env);
   assert.equal(await isBlocked(db), 1);
-  assert.ok(calls.at(-1).payload.text.includes(`${t("zh", "matchedPattern")}：<code>加\\s*[v微薇]</code>`));
-  await processUpdate({ message: adminMessage(13, "/regex del 1") }, env);
+  assert.ok(lastText(calls).includes(`${t("zh", "matchedPattern")}：<code>加\\s*[v微薇]</code>`));
+  await processUpdate({ message: adminInput(13, "patterns_del", "1") }, env);
   assert.deepEqual(await stored(), ["u\\s*s\\s*d\\s*t"]);
-  await processUpdate({ message: adminMessage(14, "/regex clear") }, env);
+  await processUpdate({ callback_query: adminTap("s:patterns_clear:1") }, env);
   assert.deepEqual(await stored(), []);
-  for (let i = 0; i < 31; i++) await processUpdate({ message: adminMessage(20 + i, `/regex add w${i}`) }, env);
+  for (let i = 0; i < 31; i++) await processUpdate({ message: adminInput(20 + i, "patterns_add", `w${i}`, { date: Math.floor(Date.now() / 1000) + 5 }) }, env);
   assert.equal((await stored()).length, 30);
-  assert.ok(calls.at(-1).payload.text.startsWith(t("zh", "patternLimit").replace("{max}", 30)));
+  assert.ok(lastText(calls).startsWith("⚠️ " + t("zh", "patternLimit").replace("{max}", 30)));
 }));
 
 function aiEnv(db, verdict) {
@@ -2164,7 +2146,7 @@ test("AI 判定達門檻才封鎖；低於門檻、失敗、關閉、回覆過�
     assert.equal(await isBlocked(db), 1);
     assert.equal(runs[0].model, "@cf/meta/llama-3.1-8b-instruct-fast");
     assert.match(runs[0].input.messages[1].content, /穩定收益/);
-    assert.ok(calls.at(-1).payload.text.includes(`${t("zh", "matchedAi")}：90%`));
+    assert.ok(lastText(calls).includes(`${t("zh", "matchedAi")}：90%`));
   });
   for (const verdict of ['{"is_spam": true, "confidence": 0.5}', '{"is_spam": false}', "不是 JSON", new Error("quota")]) {
     await withDatabaseMock(async (db) => {
@@ -2178,16 +2160,14 @@ test("AI 判定達門檻才封鎖；低於門檻、失敗、關閉、回覆過�
   await withDatabaseMock(async (db) => {
     const { env, runs } = aiEnv(db, '{"is_spam": true, "confidence": 0.9}'), calls = [];
     globalThis.fetch = recordCalls(calls);
-    await processUpdate({ message: adminMessage(10, "/ai threshold 95") }, env);
-    assert.ok(calls.at(-1).payload.text.includes(t("zh", "aiOn").replace("{threshold}", 95)));
-    await processUpdate({ message: adminMessage(11, "/ai threshold 40") }, env);
-    assert.ok(calls.at(-1).payload.text.startsWith(t("zh", "aiThresholdInvalid")));
+    await processUpdate({ callback_query: adminTap("s:threshold:95") }, env);
+    assert.ok(lastText(calls).includes(t("zh", "aiOn").replace("{threshold}", 95)));
     await processUpdate({ message: userMessage(20, { text: "你好" }) }, env);
     assert.notEqual(await isBlocked(db), 1);
-    await processUpdate({ message: adminMessage(12, "/ai off") }, env);
+    await processUpdate({ callback_query: adminTap("s:ai:0") }, env);
     runs.length = 0;
     await processUpdate({ message: userMessage(21, { text: "還在嗎" }) }, env);
-    await processUpdate({ message: adminMessage(13, "/ai on") }, env);
+    await processUpdate({ callback_query: adminTap("s:ai:1") }, env);
     db.database.exec("UPDATE users SET keyword_exempt = 1 WHERE user_id = '2'");
     await processUpdate({ message: userMessage(22, { text: "回覆後的訊息" }) }, env);
     await processUpdate({ message: userMessage(23, { sticker: {} }) }, env);
@@ -2196,8 +2176,8 @@ test("AI 判定達門檻才封鎖；低於門檻、失敗、關閉、回覆過�
   await withDatabaseMock(async (db) => {
     const calls = [];
     globalThis.fetch = recordCalls(calls);
-    await processUpdate({ message: adminMessage(10, "/ai") }, auditEnv(db));
-    assert.ok(calls.at(-1).payload.text.includes(t("zh", "aiUnbound")));
+    await processUpdate({ callback_query: adminTap("m:ai") }, auditEnv(db));
+    assert.ok(lastText(calls).includes(t("zh", "aiUnbound")));
   });
 });
 
@@ -2211,11 +2191,11 @@ test("AI 判斷結果解析容錯", async () => {
   assert.equal(parseAiVerdict(null), null);
 });
 
-test("已有話題的使用者之後被自動封鎖時刪除話題；手動 /block 刪除話題、在 General 確認並發送自訂回覆", () => withDatabaseMock(async (db) => {
+test("已有話題的使用者之後被自動封鎖時刪除話題；手動封鎖刪除話題、在 General 確認並發送自訂回覆", () => withDatabaseMock(async (db) => {
   seedAuditUser(db);
   const env = { ...auditEnv(db), MESSAGE_INTERVAL_SECONDS: "0" }, calls = [];
   globalThis.fetch = recordCalls(calls);
-  await processUpdate({ message: adminMessage(10, "/keywords add 博彩") }, env);
+  await processUpdate({ message: adminInput(10, "keywords_add", "博彩") }, env);
   await processUpdate({ message: userMessage(20, { text: "第一則正常" }) }, env);
   calls.length = 0;
   await processUpdate({ message: userMessage(21, { text: "第二則推博彩" }) }, env);
@@ -2223,88 +2203,81 @@ test("已有話題的使用者之後被自動封鎖時刪除話題；手動 /blo
   assert.equal((await db.prepare("SELECT topic_id FROM users WHERE user_id = '2'").first()).topic_id, null);
 
   db.database.exec("INSERT INTO users(user_id,first_name,username,topic_id,topic_card_message_id,created_at,updated_at) VALUES ('3','手動','manual_user',90,0,1,1)");
-  await processUpdate({ message: groupMessage(30, "/blockreply manual 滾") }, env);
-  assert.ok(calls.at(-1).payload.text.includes(`${t("zh", "manualReplyCurrent")}\n滾`));
-  assert.ok(calls.at(-1).payload.text.includes(t("zh", "blockReplyEmpty")));
+  await processUpdate({ message: adminInput(30, "manual_reply", "滾") }, env);
+  assert.ok(lastText(calls).includes(`${t("zh", "manualReplyCurrent")}\n滾`));
+  assert.ok(lastText(calls).includes(t("zh", "blockReplyEmpty")));
   calls.length = 0;
-  await processUpdate({ message: groupMessage(31, "/block", { message_thread_id: 90, is_topic_message: true }) }, env);
+  await processUpdate({ callback_query: groupTap("u:block:3") }, env);
+  assert.equal(calls.pop().method, "answerCallbackQuery");
   assert.deepEqual(calls.map((call) => [call.method, call.payload.chat_id, call.payload.message_thread_id]),
     [["sendMessage", "3", undefined], ["deleteForumTopic", "-1001", 90], ["sendMessage", "-1001", undefined]]);
   assert.equal(calls[0].payload.text, "滾");
   assert.ok(calls[2].payload.text.startsWith(t("zh", "blockedTopicRemoved")));
   assert.ok(calls[2].payload.text.includes("@manual_user"));
   assert.equal(await isBlocked(db, "3"), 1);
-  await processUpdate({ message: groupMessage(32, "/blockreply manual off") }, env);
+  await processUpdate({ callback_query: adminTap("s:manual_reply:0") }, env);
   assert.equal((await db.prepare("SELECT manual_block_reply FROM bot_settings").first()).manual_block_reply, null);
 }));
 
-test("封鎖原因存入 D1 並列在 /blocked；解封後清除，舊封鎖沒有原因也能列出", () => withDatabaseMock(async (db) => {
+test("封鎖原因存入 D1 並列在封鎖清單；解封後清除，舊封鎖沒有原因也能列出", () => withDatabaseMock(async (db) => {
   seedAuditUser(db);
   const env = { ...auditEnv(db), MESSAGE_INTERVAL_SECONDS: "0",
     AI: { run: async () => ({ response: '{"is_spam": true, "confidence": 0.9}' }) } }, calls = [];
   globalThis.fetch = recordCalls(calls);
   const listed = async (id) => {
-    await processUpdate({ message: adminMessage(id, "/blocked") }, env);
-    return calls.at(-1).payload.text;
+    await processUpdate({ callback_query: adminTap("m:blocked") }, env);
+    return lastText(calls);
   };
-  await processUpdate({ message: adminMessage(10, "/keywords add 博彩<b>") }, env);
+  await processUpdate({ message: adminInput(10, "keywords_add", "博彩<b>") }, env);
   await processUpdate({ message: userMessage(20, { text: "推博彩<b>" }) }, env);
   assert.ok((await listed(11)).includes(`${t("zh", "matchedKeyword")}：<code>博彩&lt;b&gt;</code>`));
-  await processUpdate({ message: adminMessage(12, "/unblock 2") }, env);
+  await processUpdate({ callback_query: adminTap("u:drop:2:0") }, env);
   assert.equal((await db.prepare("SELECT blocked_keyword FROM users WHERE user_id = '2'").first()).blocked_keyword, null);
 
   await processUpdate({ message: userMessage(30, { chat: { id: 5, type: "private" }, from: { id: 5, is_bot: false, first_name: "AI" }, text: "你好" }) }, env);
   assert.ok((await listed(13)).includes(`${t("zh", "matchedAi")}：90%`));
 
   db.database.exec("INSERT INTO users(user_id,first_name,topic_id,topic_card_message_id,created_at,updated_at) VALUES ('6','手動',96,0,1,1)");
-  await processUpdate({ message: adminTopicMessage(31, "/block", 96) }, env);
+  await processUpdate({ callback_query: groupTap("u:block:6") }, env);
   db.database.exec("INSERT INTO users(user_id,first_name,blocked,created_at,updated_at) VALUES ('7','舊封鎖',1,1,1)");
   const text = await listed(14);
   assert.ok(text.split("\n").find((line) => line.includes("<code>6</code>")).endsWith(t("zh", "blockedManually")));
   assert.ok(text.split("\n").some((line) => line.includes("<code>7</code>") && line.includes("舊封鎖")));
 }));
 
-test("設定指令依送出時間排序：update_id 變小仍生效，較舊的重送不覆蓋", () => withDatabaseMock(async (db) => {
+test("輸入依送出時間排序：update_id 變小仍生效，較舊的重送不覆蓋", () => withDatabaseMock(async (db) => {
   globalThis.fetch = recordCalls([]);
   const env = auditEnv(db), send = (updateId, date, text) =>
-    worker.fetch(auditRequest(updateId, adminMessage(updateId, text, { date })), env);
-  await send(918184289, 1_797_900_000, "/ai threshold 70");
-  await send(1234, 1_798_600_000, "/ai threshold 80");
-  await send(918184290, 1_797_900_001, "/ai threshold 90");
-  assert.equal((await db.prepare("SELECT ai_threshold FROM bot_settings").first()).ai_threshold, 80);
-  // Values stored by v1.7.0 were bare update_ids and must stay older than any new command.
+    worker.fetch(auditRequest(updateId, adminInput(updateId, "reply", text, { date, promptDate: date })), env);
+  await send(918184289, 1_797_900_000, "一");
+  await send(1234, 1_798_600_000, "二");
+  await send(918184290, 1_797_900_001, "三");
+  assert.equal((await db.prepare("SELECT keyword_reply FROM bot_settings").first()).keyword_reply, "二");
+  // Values stored by v1.7.0 were bare update_ids and must stay older than any new change.
   assert.ok(commandOrder({ date: 1_797_900_000 }, {_updateLease: { id: 1 } }) > 999_999_999_999);
 }));
 
-test("已封鎖者殘留的話題可再下 /block 刪除，且不重複發送手動封鎖回覆", () => withDatabaseMock(async (db) => {
+test("已封鎖者殘留的話題可再按封鎖刪除，且不重複發送手動封鎖回覆", () => withDatabaseMock(async (db) => {
   const env = auditEnv(db), calls = [];
   globalThis.fetch = recordCalls(calls);
-  await processUpdate({ message: adminMessage(10, "/blockreply manual 滾") }, env);
+  await processUpdate({ message: adminInput(10, "manual_reply", "滾") }, env);
   db.database.exec("INSERT INTO users(user_id,first_name,topic_id,topic_card_message_id,blocked,created_at,updated_at) VALUES ('3','舊',90,0,1,1,1)");
   calls.length = 0;
-  await processUpdate({ message: adminTopicMessage(31, "/block", 90) }, env);
-  assert.deepEqual(calls.map((call) => [call.method, call.payload.chat_id]), [["deleteForumTopic", "-1001"], ["sendMessage", "-1001"]]);
+  await processUpdate({ callback_query: groupTap("u:block:3") }, env);
+  assert.deepEqual(calls.map((call) => [call.method, call.payload.chat_id]),
+    [["deleteForumTopic", "-1001"], ["sendMessage", "-1001"], ["answerCallbackQuery", undefined]]);
   assert.equal((await db.prepare("SELECT topic_id FROM users WHERE user_id = '3'").first()).topic_id, null);
 }));
 
-test("正則不跨欄位比對；滿載清單分段送出且不超過單則上限", () => withDatabaseMock(async (db) => {
+test("正則不跨欄位比對", () => withDatabaseMock(async (db) => {
   const env = { ...auditEnv(db), MESSAGE_INTERVAL_SECONDS: "0" }, calls = [];
   globalThis.fetch = recordCalls(calls);
-  await processUpdate({ message: adminMessage(10, "/regex add 加\\s*[v微薇]") }, env);
-  await processUpdate({ message: adminMessage(11, "/keywords add free money") }, env);
+  await processUpdate({ message: adminInput(10, "patterns_add", "加\\s*[v微薇]") }, env);
+  await processUpdate({ message: adminInput(11, "keywords_add", "free money") }, env);
   await processUpdate({ message: userMessage(20, { from: { id: 2, is_bot: false, first_name: "Vivian" }, text: "不用再加" }) }, env);
   assert.notEqual(await isBlocked(db), 1);
   await processUpdate({ message: userMessage(21, { from: { id: 2, is_bot: false, first_name: "Free", last_name: "Money" }, text: "hi" }) }, env);
   assert.equal(await isBlocked(db), 1);
-  const patterns = Array.from({ length: 30 }, (_, index) => `${index}`.padEnd(200, "x"));
-  await db.prepare("UPDATE bot_settings SET spam_patterns = ?").bind(JSON.stringify(patterns)).run();
-  calls.length = 0;
-  await processUpdate({ message: adminMessage(12, "/regex del 99") }, env);
-  assert.ok(calls.length > 1);
-  assert.ok(calls.every((call) => call.payload.text.length <= 4096));
-  const text = calls.map((call) => call.payload.text).join("\n");
-  assert.ok(patterns.every((pattern, index) => text.includes(`${index + 1}. ${pattern}`)));
-  assert.ok(text.endsWith(t("zh", "patternControls")));
 }));
 
 const buttonData = (payload) => payload.reply_markup.inline_keyboard.flat().map((item) => item.callback_data);
@@ -2315,14 +2288,15 @@ test("/start 依位置顯示：私訊與 General 是管理選單，話題內是�
   globalThis.fetch = recordCalls(calls);
   for (const [message, chat] of [[adminMessage(10, "/start"), 1], [groupMessage(11, "/start"), -1001]]) {
     await processUpdate({ message }, env);
-    assert.equal(calls.at(-1).payload.chat_id, chat);
-    assert.equal(calls.at(-1).payload.message_thread_id, undefined);
-    assert.equal(calls.at(-1).payload.text, t("zh", "adminReadyTopic"));
-    assert.deepEqual(buttonData(calls.at(-1).payload), ["m:filters", "m:blocked", "m:status", "m:help"]);
+    const menu = calls.filter((call) => call.method === "sendMessage").at(-1).payload;
+    assert.equal(menu.chat_id, chat);
+    assert.equal(menu.message_thread_id, undefined);
+    assert.equal(menu.text, t("zh", "adminReadyTopic"));
+    assert.deepEqual(buttonData(menu), ["m:filters", "m:blocked", "m:status", "m:help"]);
   }
   await processUpdate({ message: adminTopicMessage(12, "/start", 72) }, env);
   assert.equal(calls.at(-1).payload.message_thread_id, 72);
-  assert.deepEqual(buttonData(calls.at(-1).payload), ["u:ask:2", "u:close:2", "u:info:2"]);
+  assert.deepEqual(buttonData(calls.at(-1).payload), ["u:ask:2", "u:close:2"]);
 }));
 
 test("新話題的資料卡附按鈕；封鎖要確認，取消會還原，確認後刪除話題並可在 General 解封", () => withDatabaseMock(async (db) => {
@@ -2330,7 +2304,7 @@ test("新話題的資料卡附按鈕；封鎖要確認，取消會還原，確�
   globalThis.fetch = recordCalls(calls);
   await processUpdate({ message: userMessage(20, { text: "你好" }) }, env);
   const card = calls.find((call) => call.method === "sendMessage" && call.payload.message_thread_id).payload;
-  assert.deepEqual(buttonData(card), ["u:ask:2", "u:close:2", "u:info:2"]);
+  assert.deepEqual(buttonData(card), ["u:ask:2", "u:close:2"]);
 
   await processUpdate({ callback_query: groupTap("u:ask:2") }, env);
   let edit = calls.filter((call) => call.method === "editMessageReplyMarkup").at(-1).payload;
@@ -2338,7 +2312,7 @@ test("新話題的資料卡附按鈕；封鎖要確認，取消會還原，確�
   assert.equal(await isBlocked(db), 0);
   await processUpdate({ callback_query: groupTap("u:cancel:2") }, env);
   edit = calls.filter((call) => call.method === "editMessageReplyMarkup").at(-1).payload;
-  assert.deepEqual(buttonData(edit), ["u:ask:2", "u:close:2", "u:info:2"]);
+  assert.deepEqual(buttonData(edit), ["u:ask:2", "u:close:2"]);
 
   await processUpdate({ callback_query: groupTap("u:close:2") }, env);
   assert.ok(calls.some((call) => call.method === "closeForumTopic"));
@@ -2362,16 +2336,16 @@ test("私訊模式的使用者標頭附按鈕，封鎖後卡片改為可解封",
   const env = { ...auditEnv(db, false), MESSAGE_INTERVAL_SECONDS: "0" }, calls = [];
   globalThis.fetch = recordCalls(calls);
   await processUpdate({ message: userMessage(20, { text: "你好" }) }, env);
-  assert.deepEqual(buttonData(calls.find((call) => call.method === "sendMessage").payload), ["u:ask:2", "u:info:2"]);
+  assert.deepEqual(buttonData(calls.find((call) => call.method === "sendMessage").payload), ["u:ask:2"]);
   await processUpdate({ callback_query: adminTap("u:block:2") }, env);
   const edit = calls.filter((call) => call.method === "editMessageText").at(-1).payload;
   assert.ok(edit.text.includes(t("zh", "blockedStatus")));
-  assert.deepEqual(buttonData(edit), ["u:free:2", "u:info:2"]);
+  assert.deepEqual(buttonData(edit), ["u:free:2"]);
   await processUpdate({ callback_query: adminTap("u:free:2") }, env);
   assert.equal(await isBlocked(db), 0);
 }));
 
-test("設定按鈕寫入目標狀態，重複點擊結果相同；之後的指令仍可覆蓋", () => withDatabaseMock(async (db) => {
+test("設定按鈕寫入目標狀態，重複點擊結果相同，可再切換回來", () => withDatabaseMock(async (db) => {
   const env = { ...auditEnv(db), AI: { run: async () => ({ response: "" }) } }, calls = [];
   globalThis.fetch = recordCalls(calls);
   const setting = () => db.prepare("SELECT block_notice, ai_filter, ai_threshold, blocked_types FROM bot_settings").first();
@@ -2383,7 +2357,8 @@ test("設定按鈕寫入目標狀態，重複點擊結果相同；之後的指�
   await processUpdate({ callback_query: groupTap("s:threshold:12") }, env);
   let row = await setting();
   assert.deepEqual([row.block_notice, row.ai_threshold, JSON.parse(row.blocked_types)], [0, 85, ["poll", "checklist", "buttons"]]);
-  await processUpdate({ message: adminMessage(10, "/blocknotice on", { date: Math.floor(Date.now() / 1000) + 5 }) }, env);
+  await new Promise((resolve) => setTimeout(resolve, 2));
+  await processUpdate({ callback_query: groupTap("s:notice:1") }, env);
   assert.equal((await setting()).block_notice, 1);
 }));
 
@@ -2436,4 +2411,42 @@ test("清單面板在資料達到上限時仍不超過 Telegram 單則長度", (
     const { text } = calls.filter((call) => call.method === "editMessageText").at(-1).payload;
     assert.ok(text.replace(/<[^>]+>/g, "").length <= 4096, `${language} ${panel} ${text.length}`);
   }
+}));
+
+test("管理選單會替還開著的舊話題補上資訊卡按鈕，失敗不影響選單", () => withDatabaseMock(async (db) => {
+  db.database.exec(`INSERT INTO users(user_id,topic_id,topic_card_message_id,blocked,created_at,updated_at) VALUES
+    ('2',72,301,0,1,3),('3',73,302,0,1,2),('4',74,303,1,1,1),('5',75,0,0,1,1),('6',NULL,NULL,0,1,1)`);
+  const calls = [], record = recordCalls(calls);
+  globalThis.fetch = async (url, init) => {
+    const response = await record(url, init);
+    return calls.at(-1).payload.message_id === 302 ? telegramResponse(null, 400, "Bad Request: MESSAGE_ID_INVALID") : response;
+  };
+  await processUpdate({ message: groupMessage(10, "/start") }, auditEnv(db));
+  const edits = calls.filter((call) => call.method === "editMessageReplyMarkup").map((call) => call.payload);
+  assert.deepEqual(edits.map((payload) => [payload.chat_id, payload.message_id]), [["-1001", 301], ["-1001", 302]]);
+  assert.deepEqual(buttonData(edits[0]), ["u:ask:2", "u:close:2"]);
+}));
+
+test("封鎖清單分頁並可直接解除；解除後留在原頁或退回最後一頁", () => withDatabaseMock(async (db) => {
+  const calls = [], env = auditEnv(db);
+  globalThis.fetch = recordCalls(calls);
+  const insert = db.database.prepare("INSERT INTO users(user_id,first_name,blocked,created_at,updated_at) VALUES (?,?,1,1,?)");
+  for (let id = 10; id < 19; id += 1) insert.run(String(id), `人${id}`, 100 - id);
+  const panel = () => calls.filter((call) => call.method === "editMessageText").at(-1).payload;
+  await processUpdate({ callback_query: groupTap("m:blocked") }, env);
+  assert.deepEqual(buttonData(panel()).slice(-3), ["noop", "m:blocked:1", "m:main"]);
+  await processUpdate({ callback_query: groupTap("m:blocked:1") }, env);
+  assert.ok(panel().text.includes("9. <code>18</code> · 人18"));
+  assert.deepEqual(buttonData(panel()), ["u:drop:18:1", "m:blocked:0", "noop", "m:main"]);
+  await processUpdate({ callback_query: groupTap("u:drop:18:1") }, env);
+  assert.equal(await isBlocked(db, "18"), 0);
+  assert.equal(calls.at(-1).payload.text, t("zh", "unblocked"));
+  assert.equal(buttonData(panel()).filter((data) => data.startsWith("u:drop:")).length, 8);
+}));
+
+test("對方編輯訊息但轉送副本已不存在時仍回報錯誤，不當成按鈕重試略過", () => withDatabaseMock(async (db) => {
+  seedAuditUser(db);
+  db.database.exec("INSERT INTO message_map VALUES ('2',90,'-1001',700,'2',1); UPDATE users SET keyword_exempt = 1");
+  globalThis.fetch = async () => telegramResponse(null, 400, "Bad Request: message to edit not found");
+  await assert.rejects(processUpdate({ edited_message: userMessage(90, { text: "改" }) }, auditEnv(db)), /message to edit not found/);
 }));

@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
   buildTopicName,
   buildUserCard,
@@ -39,33 +40,16 @@ test("部署語言控制資料卡和預設名稱", () => {
   assert.equal(buildTopicName({ id: 123 }, "en"), "User · 123");
 });
 
-test("三種部署語言都有完整的訊息文字", () => {
-  const keys = Object.keys({
-    adminReadyTopic: 1, adminReadyDirect: 1, blockedNotice: 1, welcome: 1,
-    userId: 1, rateLimit: 1, blocked: 1, unblocked: 1, unknownCommand: 1,
-    adminHelpTopic: 1, adminHelpDirect: 1, adminStatus: 1, statusDone: 1,
-    statusFailed: 1, statusDiscarded: 1, statusPending: 1, statusProcessing: 1,
-    statusStalled: 1, unknown: 1, notBlocked: 1,
-    command_start: 1, command_help: 1, command_filters: 1, back: 1, cancel: 1, refresh: 1, confirmBlock: 1,
-    unblockedShort: 1, topicClosed: 1, adminOnly: 1, actionFailed: 1,
-    command_status: 1, command_user: 1, command_block: 1,
-    command_close: 1,
-    unsupportedMessage: 1, deliveryFailed: 1, albumFailed: 1, untrackedDelivery: 1,
-    groupId: 1, newChat: 1, receivedChat: 1, userDetails: 1, name: 1,
-    username: 1, status: 1, blockedStatus: 1, normalStatus: 1,
-    notSet: 1, notProvided: 1, user: 1, fieldSeparator: 1,
-    userHelp: 1, userCommand_start: 1,
-    replyRequired: 1, topicRequired: 1, replyUnavailable: 1,
-    retryStopped: 1, statusLastRelay: 1, statusNoRelay: 1, statusLastError: 1,
-    statusNoError: 1, failureRateLimit: 1, failureUnavailable: 1, failurePermission: 1,
-    failureUnsupported: 1, failureProcessing: 1,
-    keywordsList: 1, keywordsEmpty: 1, keywordsLimit: 1, keywordsControls: 1, autoBlocked: 1, matchedKeyword: 1, blockedAt: 1, unblockHint: 1, blockNoticeOn: 1, blockNoticeOff: 1, blockNoticeTopic: 1, blockNoticeDirect: 1, blockNoticeControls: 1, blockedList: 1, blockedListLatest: 1, blockedListEmpty: 1, blockedListHint: 1, command_blocked: 1, groupUnavailable: 1, failureReason: 1,
-    blockReplyCurrent: 1, blockReplyEmpty: 1, blockReplyControls: 1, blockReplyLimit: 1,
-    languageSaved: 1
-  });
-  for (const language of ["zh", "ja", "en"]) {
-    for (const key of keys) assert.ok(t(language, key), `${language}.${key}`);
-  }
+test("三種部署語言的文字鍵一致，程式用到的都存在，且不提到已淘汰的指令", () => {
+  const texts = readFileSync(new URL("../src/i18n.js", import.meta.url), "utf8");
+  const code = readFileSync(new URL("../src/index.js", import.meta.url), "utf8");
+  const [zh, ja, en] = texts.split(/^  (?:zh|ja|en): \{$/m).slice(1)
+    .map((part) => [...part.matchAll(/^    (\w+):/gm)].map((match) => match[1]).sort());
+  assert.ok(zh.length > 100);
+  assert.deepEqual(ja, zh);
+  assert.deepEqual(en, zh);
+  for (const [, key] of code.matchAll(/(?:\bt\([\w.]+, |\bsay\(|userText\(env, )"(\w+)"/g)) assert.ok(zh.includes(key), key);
+  assert.deepEqual([...texts.matchAll(/(?<![\w<*])\/([a-z]+)/g)].map((match) => match[1]).filter((name) => name !== "start"), []);
   assert.equal(t(undefined, "welcome"), t("zh", "welcome"));
 });
 
@@ -81,20 +65,8 @@ test("三語資料卡使用對應標點並保留 HTML 跳脫", () => {
   }
 });
 
-test("三語管理操作提示完整，使用者說明不保留已移除指令", () => {
-  for (const language of ["zh", "ja", "en"]) {
-    for (const key of ["adminHelpTopic", "adminHelpDirect"]) {
-      const help = t(language, key);
-      for (const command of ["user", "block", "unblock", "status"]) {
-        assert.match(help, new RegExp(`^/${command} — `, "m"));
-      }
-      assert.match(help, /^\/unblock USER_ID — /m);
-    }
-    assert.match(t(language, "adminHelpTopic"), /^\/close — /m);
-    assert.doesNotMatch(t(language, "adminHelpDirect"), /\/close/);
-    assert.doesNotMatch(t(language, "adminStatus"), /D1/);
-    assert.doesNotMatch(t(language, "userHelp"), /\/(forget|language)\b/);
-  }
+test("狀態標題與英文歡迎訊息用語", () => {
+  for (const language of ["zh", "ja", "en"]) assert.doesNotMatch(t(language, "adminStatus"), /D1/);
   assert.doesNotMatch(t("en", "welcome"), /\bwe\b|we'll/i);
 });
 
