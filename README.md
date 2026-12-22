@@ -105,9 +105,9 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 
 ### 用 GitHub Actions 部署（選用）
 
-首次部署和 Webhook 註冊完成後，可以改由 `.github/workflows/deploy.yml` 部署。每次 push 和 Pull Request 都會跑測試；部署只在 `main` 上執行，而且要先在 `production` environment 核准，核准後才會套用 D1 migration 並部署 Worker。
+首次部署和 Webhook 註冊完成後，可以改由 `.github/workflows/deploy.yml` 部署。每次 push 和 Pull Request 都會跑測試；測試通過後，只有 `main` 會套用 D1 migration 並部署 Worker。`production` environment 有設 required reviewer 時，會先等核准再部署；沒設就直接部署。
 
-1. 在倉庫建立 `production` environment，把自己設為 required reviewer，部署分支限定為 `main`。只有一位維護者時，不要勾選 “Prevent self-review”。
+1. 在倉庫建立 `production` environment，部署分支限定為 `main`。想在每次部署前確認，就把自己設為 required reviewer；只有一位維護者時，不要勾選 “Prevent self-review”。
 2. 在該 environment 加入 Secrets：
    - `CLOUDFLARE_API_TOKEN`：只給這個帳戶的 Workers Scripts 和 D1 編輯權限。
    - `CLOUDFLARE_ACCOUNT_ID`。
@@ -308,9 +308,9 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 
 ### GitHub Actions でのデプロイ（任意）
 
-初回デプロイと Webhook 登録が終わったら、`.github/workflows/deploy.yml` でデプロイできます。push と Pull Request のたびにテストが走ります。デプロイは `main` でのみ実行され、`production` environment で承認されてから D1 migration を適用し、Worker をデプロイします。
+初回デプロイと Webhook 登録が終わったら、`.github/workflows/deploy.yml` でデプロイできます。push と Pull Request のたびにテストが走ります。テストに通ると、`main` でのみ D1 migration を適用して Worker をデプロイします。`production` environment に required reviewer を設定している場合は承認を待ち、設定していなければそのままデプロイします。
 
-1. リポジトリに `production` environment を作り、自分を required reviewer にして、デプロイ対象ブランチを `main` に限定します。メンテナーが一人の場合は “Prevent self-review” をオフにしてください。
+1. リポジトリに `production` environment を作り、デプロイ対象ブランチを `main` に限定します。毎回デプロイ前に確認したい場合は自分を required reviewer にします。メンテナーが一人なら “Prevent self-review” はオフにしてください。
 2. その environment に Secrets を追加します：
    - `CLOUDFLARE_API_TOKEN`：このアカウントの Workers Scripts と D1 の編集権限だけを付けます。
    - `CLOUDFLARE_ACCOUNT_ID`。
@@ -511,9 +511,9 @@ If you do not know the group ID, omit `ADMIN_GROUP_ID` to complete deployment an
 
 ### Deploying with GitHub Actions (optional)
 
-After the first deployment and Webhook registration, you can deploy with `.github/workflows/deploy.yml`. Tests run on every push and pull request. Deployment runs only on `main`, and only after approval on the `production` environment; then it applies D1 migrations and deploys the Worker.
+After the first deployment and Webhook registration, you can deploy with `.github/workflows/deploy.yml`. Tests run on every push and pull request. Once they pass, only `main` applies D1 migrations and deploys the Worker. If the `production` environment has required reviewers, the deployment waits for approval first; otherwise it runs right away.
 
-1. Create a `production` environment in the repository, add yourself as a required reviewer, and limit deployment branches to `main`. With a single maintainer, leave “Prevent self-review” off.
+1. Create a `production` environment in the repository and limit deployment branches to `main`. To confirm each deployment first, add yourself as a required reviewer; with a single maintainer, leave “Prevent self-review” off.
 2. Add these Secrets to that environment:
    - `CLOUDFLARE_API_TOKEN`: give it edit access to Workers Scripts and D1 for this account only.
    - `CLOUDFLARE_ACCOUNT_ID`.

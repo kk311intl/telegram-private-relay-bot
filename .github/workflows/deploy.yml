@@ -1,8 +1,9 @@
 name: Test and deploy
 
 # Tests run on every push and pull request. The deploy job runs only on main,
-# only when the repository variable CLOUDFLARE_DEPLOY is "true", and waits for
-# approval on the "production" environment before it touches D1 or the Worker.
+# only when the repository variable CLOUDFLARE_DEPLOY is "true", and only after
+# the tests pass. If the "production" environment has required reviewers, it also
+# waits for their approval before it touches D1 or the Worker.
 # Workflow logs of a public repository are public: keep private values in
 # secrets so GitHub masks them, and do not print deployment details.
 
