@@ -9,7 +9,7 @@ const TOPIC_LEASE_SECONDS = 30;
 const MEDIA_GROUP_QUIET_MS = 900;
 const CONVERSATION_WINDOW_SECONDS = 6 * 60 * 60;
 const TELEGRAM_TIMEOUT_MS = 15_000;
-const KEYWORD_CACHE_MS = 60_000;
+const SETTINGS_CACHE_MS = 60_000;
 const MAX_KEYWORDS = 100;
 const MAX_KEYWORD_LENGTH = 30;
 const WORD_CHAR = /[\p{Script=Latin}\p{Nd}_]/u;
@@ -31,7 +31,7 @@ const USER_LANGUAGES = { zh: "中文", en: "English", ja: "日本語" };
 let botIdentity;
 let languageWebhookToken;
 // One settings read per warm Worker per minute, not per relayed message.
-const keywordCache = new WeakMap();
+const settingsCache = new WeakMap();
 
 export default {
   async fetch(request, env, ctx) {
@@ -613,12 +613,12 @@ function cacheSettings(env, list, row) {
     reply: textOrNull(row.keyword_reply), manualReply: textOrNull(row.manual_block_reply),
     patterns, compiled: patterns.map(compilePattern), types: readTypeList(row.blocked_types),
     ai: row.ai_filter !== 0, aiThreshold: Number(row.ai_threshold) || 65,
-    expires: Date.now() + KEYWORD_CACHE_MS };
-  keywordCache.set(env.BOT_DB, entry);
+    expires: Date.now() + SETTINGS_CACHE_MS };
+  settingsCache.set(env.BOT_DB, entry);
   return entry;
 }
 
-async function readKeywordSettings(env) {
+async function readSettings(env) {
   const row = await env.BOT_DB.prepare(`
     SELECT blocked_keywords, keywords_message_id, block_notice, block_notice_message_id,
       keyword_reply, keyword_reply_message_id, manual_block_reply, manual_block_reply_message_id,
@@ -626,17 +626,17 @@ async function readKeywordSettings(env) {
       ai_filter, ai_threshold, ai_message_id
     FROM bot_settings WHERE id = 1
   `).first();
-  if (!row) throw new RetryableError("關鍵字設定遺失，暫停處理");
+  if (!row) throw new RetryableError("反垃圾設定遺失，暫停處理");
   return row;
 }
 
 async function refreshSettings(env) {
-  const row = await readKeywordSettings(env);
+  const row = await readSettings(env);
   return cacheSettings(env, readKeywordList(row.blocked_keywords), row);
 }
 
 async function loadSettings(env) {
-  const cached = keywordCache.get(env.BOT_DB);
+  const cached = settingsCache.get(env.BOT_DB);
   if (cached && cached.expires > Date.now()) return cached;
   return refreshSettings(env);
 }
@@ -832,7 +832,7 @@ const LIST_SETTINGS = {
 async function updateListSetting(env, name, order, change) {
   const { column, order: orderColumn, read } = LIST_SETTINGS[name];
   for (let attempt = 0; attempt < 3; attempt += 1) {
-    const row = await readKeywordSettings(env);
+    const row = await readSettings(env);
     const current = read(row[column]);
     if (row[orderColumn] >= order) {
       cacheSettings(env, readKeywordList(row.blocked_keywords), row);
@@ -852,8 +852,6 @@ async function updateListSetting(env, name, order, change) {
   throw new RetryableError("設定同時被修改，稍後重試");
 }
 
-const updateKeywords = (env, order, change) => updateListSetting(env, "keywords", order, change);
-
 async function processKeywordCommand(message, env) {
   const language = env.BOT_LANGUAGE;
   const match = /^\/keywords(?:@[A-Za-z0-9_]+)?\s+(?:(add|del)\s+([\s\S]+)|(clear))$/i.exec(message.text.trim());
@@ -861,7 +859,7 @@ async function processKeywordCommand(message, env) {
   const items = match?.[2] ? parseKeywordInput(match[2]) : [];
   let outcome;
   if (action === "clear" || items.length) {
-    outcome = await updateKeywords(env, commandOrder(message, env), (current) => {
+    outcome = await updateListSetting(env, "keywords", commandOrder(message, env), (current) => {
       if (action === "clear") return { list: [] };
       if (action === "del") {
         const removed = new Set(items.map(normalizeKeyword));
@@ -1270,7 +1268,7 @@ async function handleAdminCommand(command, message, user, env) {
   }
   if (command === "block" || command === "unblock") {
     const blocked = command === "block" ? 1 : 0;
-    // An unblock also exempts the user from keywords.
+    // An unblock also exempts the user from the spam filters.
     const result = await env.BOT_DB.prepare(`
       UPDATE users SET blocked = ?, blocked_notice_at = 0,
         keyword_exempt = CASE WHEN ? = 0 THEN 1 ELSE keyword_exempt END, updated_at = ?
@@ -2076,7 +2074,7 @@ async function saveCopiedMappings(env, user, values) {
   let failure;
   for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
-      // An admin reply reaching the user marks the conversation as real: keywords stop applying to them.
+      // An admin reply reaching the user marks the conversation as real: the spam filters stop applying to them.
       const adminReply = String(values[0].targetChatId) === String(user.user_id);
       const results = await env.BOT_DB.batch([...values.map((item) => env.BOT_DB.prepare(`
         INSERT OR REPLACE INTO message_map(
@@ -2182,9 +2180,9 @@ async function readiness(env) {
           AND spam_patterns IS NOT NULL AND spam_patterns_message_id >= 0
           AND blocked_types IS NOT NULL AND blocked_types_message_id >= 0
           AND ai_filter IN (0, 1) AND ai_threshold BETWEEN 50 AND 99 AND ai_message_id >= 0
-          AND manual_block_reply_message_id >= 0) AS keyword_settings
+          AND manual_block_reply_message_id >= 0) AS settings_ok
     `).first();
-    if (schema?.keyword_settings !== 1) throw new Error("關鍵字設定遺失");
+    if (schema?.settings_ok !== 1) throw new Error("反垃圾設定遺失");
     return json({ ok: true, service: "telegram-private-relay" });
   } catch {
     return json({ ok: false, service: "telegram-private-relay" }, { status: 503 });

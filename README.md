@@ -29,7 +29,7 @@ Version: v1.6.0 · License: [GPL-3.0-only](LICENSE)
 ### 準備
 
 - Node.js 24 以上、pnpm、Cloudflare 帳號和 Telegram Bot Token；Windows 腳本另需 PowerShell 7。本機測試使用 [--test-isolation](https://nodejs.org/api/cli.html#--test-isolationmode) 與 `node:sqlite`。
-- 話題模式需要啟用話題的超級群組，Bot 須有傳送訊息及管理話題權限。
+- 話題模式需要啟用話題的超級群組，Bot 須有傳送訊息、管理話題及刪除訊息權限；封鎖時刪除話題需要刪除訊息權限，缺少時只封鎖、不刪話題。
 - `tools/*.ps1` 使用 Windows DPAPI 儲存本機加密憑證，只能由同一 Windows 使用者環境解密，不能當作跨機可攜的憑證。其他系統可直接使用 Wrangler 並自行安全管理 Token；首次部署完成後，也可以改用下方的 GitHub Actions 部署，不需要 Windows。
 
 ### 部署
@@ -176,7 +176,7 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 
 ### 資料與限制
 
-D1 保存路由所需的 User ID、顯示名稱／使用者名稱、話題／訊息 ID、語言偏好與處理狀態，不保存訊息文字或媒體本體。管理端會看到使用者基本資料，這不是匿名服務；話題也不是獨立閱讀權限，管理群組只應加入可信任成員。
+D1 保存路由所需的 User ID、顯示名稱／使用者名稱、話題／訊息 ID、語言偏好與處理狀態，不保存訊息文字或媒體本體。開啟 AI 判斷時，陌生人的文字會送到 Cloudflare Workers AI 判斷，同樣不寫入 D1。管理端會看到使用者基本資料，這不是匿名服務；話題也不是獨立閱讀權限，管理群組只應加入可信任成員。
 
 儲存資料由部署者管理；Bot 不提供使用者自行清除資料的指令。Telegram 兩端已有的聊天訊息與既有備份需另行管理。封鎖狀態保留至管理者解除；`/status` 不能替代真人收發測試。
 
@@ -232,7 +232,7 @@ Telegram の個別チャットを管理者へ転送し、Bot を通して返信�
 ### 必要なもの
 
 - Node.js 24 以降、pnpm、Cloudflare アカウント、Telegram Bot Token。Windows のスクリプトには PowerShell 7 も必要です。ローカルテストは [--test-isolation](https://nodejs.org/api/cli.html#--test-isolationmode) と `node:sqlite` を使います。
-- トピックを使う場合はトピックを有効にしたスーパーグループと、Bot の送信・トピック管理権限。
+- トピックを使う場合はトピックを有効にしたスーパーグループと、Bot の送信・トピック管理・メッセージ削除権限。ブロック時のトピック削除にはメッセージ削除権限が必要で、ない場合はブロックだけ行いトピックは残ります。
 - `tools/*.ps1` は Windows DPAPI で認証情報を暗号化し、元の Windows ユーザー環境でのみ復号できます。他の PC にそのまま持ち運べる認証情報ではありません。他の OS では Wrangler を直接使い、Token を安全に管理してください。初回デプロイ後は、下記の GitHub Actions でもデプロイでき、Windows は不要です。
 
 ### デプロイ
@@ -379,7 +379,7 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 
 ### データと制限
 
-D1 には転送に必要な User ID、表示名／ユーザー名、トピック／メッセージ ID、言語設定、処理状況を保存し、本文やメディア本体は保存しません。管理側にはユーザーの基本情報が表示され、匿名サービスではありません。トピックは独立した閲覧権限でもないため、管理グループには信頼できるメンバーだけを招待してください。
+D1 には転送に必要な User ID、表示名／ユーザー名、トピック／メッセージ ID、言語設定、処理状況を保存し、本文やメディア本体は保存しません。AI 判定を有効にすると、知らない相手のテキストは Cloudflare Workers AI に送って判定しますが、これも D1 には書き込みません。管理側にはユーザーの基本情報が表示され、匿名サービスではありません。トピックは独立した閲覧権限でもないため、管理グループには信頼できるメンバーだけを招待してください。
 
 保存データはデプロイした管理者が管理し、ユーザー自身による消去コマンドはありません。Telegram の既存メッセージやバックアップは別途管理してください。ブロックは管理者が解除するまで保持します。`/status` は実際の送受信テストの代わりにはなりません。
 
@@ -435,7 +435,7 @@ Give the repository link and this prompt to an AI coding assistant that can read
 ### Requirements
 
 - Node.js 24 or newer, pnpm, a Cloudflare account, and a Telegram Bot Token; the Windows scripts also need PowerShell 7. Local tests use [--test-isolation](https://nodejs.org/api/cli.html#--test-isolationmode) and `node:sqlite`.
-- Topic mode requires a supergroup with topics enabled and permission for the bot to send messages and manage topics.
+- Topic mode requires a supergroup with topics enabled and permission for the bot to send messages, manage topics, and delete messages. Deleting a topic on block needs the delete permission; without it the user is still blocked but the topic stays.
 - `tools/*.ps1` encrypt credentials with Windows DPAPI for the original Windows user environment; these files are not portable credentials for another machine. On other systems, use Wrangler directly and manage the token securely. After the first deployment, you can also deploy with GitHub Actions (below), which needs no Windows machine.
 
 ### Deploy
@@ -582,7 +582,7 @@ Apply `0008_keyword_blocklist.sql`, `0009_block_notice.sql`, `0010_group_fallbac
 
 ### Data and limits
 
-D1 stores routing-related User IDs, display names/usernames, topic/message IDs, language preferences, and processing state, not message text or media content. The admin sees basic user information; this is not an anonymous service. Topics are not separate read-access boundaries, so invite only trusted members to the admin group.
+D1 stores routing-related User IDs, display names/usernames, topic/message IDs, language preferences, and processing state, not message text or media content. With the AI check on, strangers' text is sent to Cloudflare Workers AI for classification and is not written to D1 either. The admin sees basic user information; this is not an anonymous service. Topics are not separate read-access boundaries, so invite only trusted members to the admin group.
 
 Stored data is managed by the deployment owner; there is no user self-service erasure command. Existing Telegram messages and backups are managed separately. Blocks remain until the admin removes them. `/status` does not replace a real send-and-reply test.
 
