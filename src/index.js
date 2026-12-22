@@ -209,8 +209,6 @@ async function processAdminPrivateMessage(message, env) {
   return sendAdminReplyHint(message, env, "topicRequired");
 }
 
-const SETTINGS_COMMANDS = ["filters", "keywords", "regex", "blocktypes", "ai", "blocked", "blocknotice", "blockreply"];
-
 // Settings work the same from the admin's private chat and from anywhere in the admin group.
 async function processAdminSettingsCommand(command, message, env) {
   if (command === "filters") await sendFilterOverview(message, env);
@@ -266,17 +264,17 @@ async function sendLines(env, message, lines, options = {}) {
 async function configureAdminMenu(env) {
   const language = env.BOT_LANGUAGE;
   const commands = (names) => names.map((command) => ({ command, description: t(language, `command_${command}`) }));
-  // Both menus list the same commands in the same order; the ones that need a user come last.
-  const shared = ["start", "help", "status", ...SETTINGS_COMMANDS, "unblock"];
+  // Kept short on purpose: /filters links every settings command, and /help lists the rest.
+  const shared = ["filters", "blocked", "status", "help"];
   try {
     await telegram(env, "setMyCommands", {
       scope: { type: "chat", chat_id: env.ADMIN_USER_ID },
-      commands: commands(env.ADMIN_GROUP_ID ? shared : [...shared, "user", "block"])
+      commands: commands(env.ADMIN_GROUP_ID ? shared : [...shared, "block", "user"])
     });
     if (env.ADMIN_GROUP_ID) {
       await telegram(env, "setMyCommands", {
         scope: { type: "chat_member", chat_id: env.ADMIN_GROUP_ID, user_id: Number(env.ADMIN_USER_ID) },
-        commands: commands([...shared, "user", "block", "close"])
+        commands: commands([...shared, "block", "close", "user"])
       });
     }
     await telegram(env, "setMyCommands", {
@@ -1060,16 +1058,19 @@ async function processAiCommand(message, env) {
 async function sendFilterOverview(message, env) {
   const language = env.BOT_LANGUAGE;
   const settings = await loadSettings(env);
-  const typeNames = settings.types.map((type) => t(language, `type_${type}`)).join("、");
+  const count = (list) => t(language, "filterCount").replace("{count}", list.length);
+  const isSet = (value) => t(language, value ? "filterSet" : "filterUnset");
+  const ai = typeof env.AI?.run !== "function" ? t(language, "aiUnbound")
+    : settings.ai ? `${t(language, "filterOn")} (${settings.aiThreshold}%)` : t(language, "filterOff");
   const lines = [
-    [t(language, "filterKeywords"), t(language, "filterCount").replace("{count}", settings.list.length), "/keywords"],
-    [t(language, "filterPatterns"), t(language, "filterCount").replace("{count}", settings.patterns.length), "/regex"],
-    [t(language, "filterTypes"), typeNames || t(language, "filterNone"), "/blocktypes"],
-    [t(language, "filterAi"), aiStatusText(settings, env, language), "/ai"],
-    [t(language, "filterNotice"), t(language, settings.notify ? "filterOn" : "filterOff"), "/blocknotice"],
-    [t(language, "filterReply"), t(language, settings.reply ? "filterSet" : "filterUnset"), "/blockreply"],
-    [t(language, "filterManualReply"), t(language, settings.manualReply ? "filterSet" : "filterUnset"), "/blockreply manual"]
-  ].map(([label, value, command]) => `${label}${t(language, "fieldSeparator")}${value} · ${command}`);
+    ["keywords", "filterKeywords", count(settings.list)],
+    ["regex", "filterPatterns", count(settings.patterns)],
+    ["blocktypes", "filterTypes", count(settings.types)],
+    ["ai", "filterAi", ai],
+    ["blocknotice", "filterNotice", t(language, settings.notify ? "filterOn" : "filterOff")],
+    ["blockreply", "filterReply", t(language, "filterReplyState")
+      .replace("{auto}", isSet(settings.reply)).replace("{manual}", isSet(settings.manualReply))]
+  ].map(([command, label, value]) => `/${command} — ${t(language, label)}${t(language, "fieldSeparator")}${value}`);
   await telegram(env, "sendMessage", {
     ...replyTarget(message),
     text: [t(language, "filterTitle"), "", ...lines, "", t(language, "filterFooter")].join("\n")

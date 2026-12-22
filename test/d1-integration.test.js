@@ -743,10 +743,10 @@ test("管理者 /start 更新使用者選單，管理指令仍只對本人可見
   const menus = calls.filter((call) => call.method === "setMyCommands");
   assert.equal(menus.length, 3);
   assert.deepEqual(menus[0].payload.scope, { type: "chat", chat_id: "1" });
-  assert.deepEqual(menus[0].payload.commands.map((item) => item.command), ["start", "help", "status", "filters", "keywords", "regex", "blocktypes", "ai", "blocked", "blocknotice", "blockreply", "unblock"]);
+  assert.deepEqual(menus[0].payload.commands.map((item) => item.command), ["filters", "blocked", "status", "help"]);
   assert.deepEqual(menus[1].payload.scope, { type: "chat_member", chat_id: "-1001", user_id: 1 });
   assert.deepEqual(menus[1].payload.commands.map((item) => item.command),
-    ["start", "help", "status", "filters", "keywords", "regex", "blocktypes", "ai", "blocked", "blocknotice", "blockreply", "unblock", "user", "block", "close"]);
+    ["filters", "blocked", "status", "help", "block", "close", "user"]);
   assert.deepEqual(menus[2].payload.scope, { type: "all_private_chats" });
   assert.deepEqual(menus[2].payload.commands.map((item) => item.command), ["start"]);
   calls.length = 0;
@@ -755,7 +755,7 @@ test("管理者 /start 更新使用者選單，管理指令仍只對本人可見
     from: { id: 1, is_bot: false }, text: "/start"
   } }, { BOT_TOKEN: "test-token", ADMIN_USER_ID: "1", BOT_DB: db });
   assert.deepEqual(calls.find((call) => call.method === "setMyCommands").payload.commands
-    .map((item) => item.command), ["start", "help", "status", "filters", "keywords", "regex", "blocktypes", "ai", "blocked", "blocknotice", "blockreply", "unblock", "user", "block"]);
+    .map((item) => item.command), ["filters", "blocked", "status", "help", "block", "user"]);
 }));
 
 test("管理者 /status 顯示近 24 小時更新與 Webhook 待處理數", () => withDatabaseMock(async (db) => {
@@ -1743,15 +1743,21 @@ test("三語管理選單在管理者私訊與管理群組都有設定指令，�
     globalThis.fetch = recordCalls(calls);
     await processUpdate({ message: adminMessage(10, "/start") }, env);
     const menus = calls.filter((call) => call.method === "setMyCommands");
-    assert.deepEqual(menus.filter((call) => call.payload.commands.some((item) => item.command === "keywords"))
+    assert.deepEqual(menus.filter((call) => call.payload.commands.some((item) => item.command === "filters"))
       .map((call) => call.payload.scope), [{ type: "chat", chat_id: "1" }, { type: "chat_member", chat_id: "-1001", user_id: 1 }]);
     for (const call of menus) for (const item of call.payload.commands) {
       assert.ok(item.description && !item.description.startsWith("command_"), item.command);
     }
-    for (const command of ["/filters", "/regex", "/blocktypes", "/ai", "/keywords"]) {
-      assert.match(t(language, "adminHelpTopic"), new RegExp(command));
-      assert.match(t(language, "adminHelpDirect"), new RegExp(command));
+    for (const command of ["/filters", "/blocked", "/unblock USER_ID", "/status", "/start"]) {
+      assert.ok(t(language, "adminHelpTopic").includes(command));
+      assert.ok(t(language, "adminHelpDirect").includes(command));
     }
+    // Settings commands left the menu, so the overview has to link every one of them.
+    await processUpdate({ message: adminMessage(11, "/filters") }, env);
+    for (const command of ["/keywords", "/regex", "/blocktypes", "/ai", "/blocknotice", "/blockreply"]) {
+      assert.ok(calls.at(-1).payload.text.includes(`\n${command} — `), command);
+    }
+    assert.doesNotMatch(calls.at(-1).payload.text, /[{}]/);
     assert.doesNotMatch(t(language, "userHelp"), /captcha|驗證|確認|check/i);
   });
 });
@@ -2225,9 +2231,9 @@ test("/filters 在 General 顯示所有反垃圾設定；/help 與 /blocked 也�
   assert.equal(calls.at(-1).payload.chat_id, -1001);
   assert.equal(calls.at(-1).payload.message_thread_id, undefined);
   assert.ok(text.startsWith(t("zh", "filterTitle")));
-  assert.ok(text.includes(`${t("zh", "filterKeywords")}：2 個 · /keywords`));
-  assert.ok(text.includes(t("zh", "type_contact")));
-  assert.ok(text.includes(t("zh", "aiOn").replace("{threshold}", 65)));
+  assert.ok(text.includes(`/keywords — ${t("zh", "filterKeywords")}：2 個`));
+  assert.ok(text.includes(`/blocktypes — ${t("zh", "filterTypes")}：4 個`));
+  assert.ok(text.includes("(65%)"));
   await processUpdate({ message: groupMessage(12, "/help") }, env);
   assert.equal(calls.at(-1).payload.text, t("zh", "adminHelpTopic"));
   await processUpdate({ message: groupMessage(13, "/blocked") }, env);
@@ -2310,7 +2316,7 @@ test("群組內 /start 更新選單並在原處回覆", () => withDatabaseMock(a
   const [privateMenu, groupMenu] = calls.filter((call) => call.method === "setMyCommands")
     .map((call) => call.payload.commands);
   assert.deepEqual(groupMenu.slice(0, privateMenu.length), privateMenu);
-  assert.deepEqual(groupMenu.slice(privateMenu.length).map((item) => item.command), ["user", "block", "close"]);
+  assert.deepEqual(groupMenu.slice(privateMenu.length).map((item) => item.command), ["block", "close", "user"]);
   assert.equal(calls.at(-1).payload.chat_id, -1001);
   assert.equal(calls.at(-1).payload.text, t("zh", "adminReadyTopic"));
 }));

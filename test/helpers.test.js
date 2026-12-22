@@ -46,9 +46,9 @@ test("三種部署語言都有完整的訊息文字", () => {
     adminHelpTopic: 1, adminHelpDirect: 1, adminStatus: 1, statusDone: 1,
     statusFailed: 1, statusDiscarded: 1, statusPending: 1, statusProcessing: 1,
     statusStalled: 1, unknown: 1, notBlocked: 1,
-    command_start: 1, command_help: 1,
+    command_help: 1, command_filters: 1,
     command_status: 1, command_user: 1, command_block: 1,
-    command_unblock: 1, command_close: 1,
+    command_close: 1,
     unsupportedMessage: 1, deliveryFailed: 1, albumFailed: 1, untrackedDelivery: 1,
     groupId: 1, newChat: 1, receivedChat: 1, userDetails: 1, name: 1,
     username: 1, status: 1, blockedStatus: 1, normalStatus: 1,
@@ -58,8 +58,8 @@ test("三種部署語言都有完整的訊息文字", () => {
     retryStopped: 1, statusLastRelay: 1, statusNoRelay: 1, statusLastError: 1,
     statusNoError: 1, failureRateLimit: 1, failureUnavailable: 1, failurePermission: 1,
     failureUnsupported: 1, failureProcessing: 1,
-    keywordsList: 1, keywordsEmpty: 1, keywordsLimit: 1, keywordsControls: 1, command_keywords: 1, autoBlocked: 1, matchedKeyword: 1, blockedAt: 1, unblockHint: 1, blockNoticeOn: 1, blockNoticeOff: 1, blockNoticeTopic: 1, blockNoticeDirect: 1, blockNoticeControls: 1, blockedList: 1, blockedListLatest: 1, blockedListEmpty: 1, blockedListHint: 1, command_blocked: 1, command_blocknotice: 1, groupUnavailable: 1, failureReason: 1,
-    command_blockreply: 1, blockReplyCurrent: 1, blockReplyEmpty: 1, blockReplyControls: 1, blockReplyLimit: 1,
+    keywordsList: 1, keywordsEmpty: 1, keywordsLimit: 1, keywordsControls: 1, autoBlocked: 1, matchedKeyword: 1, blockedAt: 1, unblockHint: 1, blockNoticeOn: 1, blockNoticeOff: 1, blockNoticeTopic: 1, blockNoticeDirect: 1, blockNoticeControls: 1, blockedList: 1, blockedListLatest: 1, blockedListEmpty: 1, blockedListHint: 1, command_blocked: 1, groupUnavailable: 1, failureReason: 1,
+    blockReplyCurrent: 1, blockReplyEmpty: 1, blockReplyControls: 1, blockReplyLimit: 1,
     languageSaved: 1
   });
   for (const language of ["zh", "ja", "en"]) {

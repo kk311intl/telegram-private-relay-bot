@@ -29,9 +29,7 @@ const messages = {
     blockedListLatest: "（顯示最近 {count} 位）",
     blockedListEmpty: "目前沒有封鎖中的使用者。",
     blockedListHint: "用 /unblock USER_ID 解除封鎖。",
-    command_blocked: "查看封鎖清單",
-    command_blocknotice: "開關自動封鎖通知",
-    command_blockreply: "設定自動封鎖時的回覆",
+    command_blocked: "封鎖清單",
     blockReplyCurrent: "自動封鎖時回覆對方：",
     blockReplyEmpty: "自動封鎖時不回覆對方（預設）。",
     blockReplyControls: "/blockreply 文字 — 設定自動封鎖的回覆，可多行\n/blockreply off — 自動封鎖不回覆\n/blockreply manual 文字 — 設定手動封鎖的回覆\n/blockreply manual off — 手動封鎖不回覆\n回覆只在封鎖當下發一次。",
@@ -47,48 +45,8 @@ const messages = {
     blocked: "已封鎖此使用者。",
     unblocked: "已解除封鎖。",
     unknownCommand: "未知指令。請使用 /help 查看可用指令。",
-    adminHelpTopic: `話題模式
-
-在使用者的話題內：
-/user — 查看使用者資料
-/block — 封鎖使用者並刪除話題
-/unblock — 解除封鎖
-/close — 關閉話題，不封鎖使用者；新訊息會重開
-/status — 查看近 24 小時處理狀態
-
-私訊 Bot，或在管理群組任一處（含 General）：
-/filters — 查看所有反垃圾設定
-/keywords — 關鍵字黑名單；用 add／del／clear 修改
-/regex — 正則規則；用 add／del／clear 修改
-/blocktypes — 直接封鎖的訊息類型；用 on／off 切換
-/ai — AI 判斷；用 on／off、threshold 調整
-/blocked — 查看封鎖清單
-/unblock USER_ID — 依 ID 解除封鎖
-/blocknotice — 自動封鎖通知；用 on／off 開關
-/blockreply — 封鎖時給對方的回覆，自動與手動分開設定
-群組無法使用時，訊息改轉到私訊，直接回覆即可送回。
-
-話題內的一般訊息會送給該使用者。`,
-    adminHelpDirect: `管理者私訊模式
-
-回覆 Bot 轉來的訊息：
-/user — 查看使用者資料
-/block — 封鎖使用者
-/unblock — 解除封鎖
-
-私訊 Bot：
-/status — 查看近 24 小時處理狀態
-/filters — 查看所有反垃圾設定
-/keywords — 關鍵字黑名單；用 add／del／clear 修改
-/regex — 正則規則；用 add／del／clear 修改
-/blocktypes — 直接封鎖的訊息類型；用 on／off 切換
-/ai — AI 判斷；用 on／off、threshold 調整
-/blocked — 查看封鎖清單
-/unblock USER_ID — 依 ID 解除封鎖
-/blocknotice — 自動封鎖通知；用 on／off 開關
-/blockreply — 封鎖時給對方的回覆，自動與手動分開設定
-
-一般回覆會送給該使用者。`,
+    adminHelpTopic: "話題模式：在使用者的話題內直接回覆即可。\n\n在話題內：\n/block — 封鎖並刪除話題\n/close — 關閉話題，有新訊息會重開\n/user — 查看對方資料\n/unblock — 解除封鎖\n\n在私訊或管理群組任一處：\n/filters — 過濾設定，所有設定指令都在裡面\n/blocked — 封鎖清單\n/unblock USER_ID — 依 ID 解除封鎖\n/status — 近 24 小時處理狀態\n/start — 更新指令選單\n\n群組無法使用時，訊息改轉到私訊，直接回覆即可送回。",
+    adminHelpDirect: "私訊模式：回覆 Bot 轉來的訊息即可。\n\n回覆轉來的訊息：\n/block — 封鎖對方\n/user — 查看對方資料\n/unblock — 解除封鎖\n\n直接傳送：\n/filters — 過濾設定，所有設定指令都在裡面\n/blocked — 封鎖清單\n/unblock USER_ID — 依 ID 解除封鎖\n/status — 近 24 小時處理狀態\n/start — 更新指令選單",
     adminStatus: "近 24 小時處理狀態",
     statusDone: "已完成",
     statusProcessing: "處理中",
@@ -107,14 +65,11 @@ const messages = {
     failureProcessing: "資料處理失敗",
     unknown: "暫時無法取得",
     notBlocked: "找不到已封鎖的使用者。",
-    command_start: "更新指令選單",
-    command_help: "查看管理指令",
-    command_status: "查看近 24 小時狀態",
-    command_user: "查看使用者資料",
-    command_block: "封鎖使用者",
-    command_unblock: "解除封鎖",
-    command_close: "關閉使用者話題",
-    command_keywords: "管理關鍵字黑名單",
+    command_help: "指令說明",
+    command_status: "處理狀態",
+    command_user: "對方資料",
+    command_block: "封鎖對方",
+    command_close: "關閉話題",
     unsupportedMessage: "這類訊息目前無法轉送，請改用文字或一般媒體後再試。",
     deliveryFailed: "訊息無法送達；對方可能已封鎖 Bot，或該訊息類型不支援轉送。",
     albumFailed: "相簿無法完整送達；對方可能已封鎖 Bot，或其中包含不支援的內容。",
@@ -154,25 +109,21 @@ const messages = {
     aiOff: "已關閉",
     aiThresholdInvalid: "未變更：門檻須介於 50 到 99。",
     aiControls: "/ai on — 開啟\n/ai off — 關閉\n/ai threshold 數字 — 封鎖門檻（50–99，越大越保守）\n關鍵字、正則與訊息類型都沒命中時，才把陌生人的文字或說明交給 Workers AI（{model}）判斷；失敗、逾時或額度用完時照常轉送。編輯過的訊息不再判斷。",
-    filterTitle: "反垃圾設定（只檢查你還沒回覆過、也沒解封過的使用者）",
+    filterTitle: "過濾設定",
     filterKeywords: "關鍵字",
-    filterPatterns: "正則",
-    filterTypes: "封鎖類型",
+    filterPatterns: "正則規則",
+    filterTypes: "訊息類型",
     filterAi: "AI 判斷",
     filterNotice: "封鎖通知",
-    filterReply: "自動封鎖回覆",
-    filterManualReply: "手動封鎖回覆",
+    filterReply: "封鎖回覆",
+    filterReplyState: "自動{auto}、手動{manual}",
     filterCount: "{count} 個",
-    filterNone: "無",
     filterOn: "開啟",
     filterOff: "關閉",
     filterSet: "已設定",
     filterUnset: "未設定",
-    filterFooter: "任何封鎖（自動或 /block）都會刪除該使用者的話題。",
-    command_filters: "查看所有反垃圾設定",
-    command_regex: "管理正則規則",
-    command_blocktypes: "設定直接封鎖的訊息類型",
-    command_ai: "設定 AI 判斷",
+    filterFooter: "點指令查看或修改。\n只檢查你還沒回覆過、也沒解封過的使用者；封鎖時會刪除對方的話題。",
+    command_filters: "過濾設定",
     fieldSeparator: "："
   },
   ja: {
@@ -205,9 +156,7 @@ const messages = {
     blockedListLatest: "（最新 {count} 件を表示）",
     blockedListEmpty: "ブロック中のユーザーはいません。",
     blockedListHint: "/unblock USER_ID で解除できます。",
-    command_blocked: "ブロック一覧を表示",
-    command_blocknotice: "自動ブロック通知を設定",
-    command_blockreply: "自動ブロック時の返信を設定",
+    command_blocked: "ブロック一覧",
     blockReplyCurrent: "自動ブロック時に相手へ送る返信：",
     blockReplyEmpty: "自動ブロック時は返信しません（既定）。",
     blockReplyControls: "/blockreply 文字 — 自動ブロック時の返信を設定（複数行可）\n/blockreply off — 自動ブロック時は返信しない\n/blockreply manual 文字 — 手動ブロック時の返信を設定\n/blockreply manual off — 手動ブロック時は返信しない\n返信はブロック時に一度だけ送ります。",
@@ -223,48 +172,8 @@ const messages = {
     blocked: "このユーザーをブロックしました。",
     unblocked: "このユーザーのブロックを解除しました。",
     unknownCommand: "不明なコマンドです。/help で利用可能なコマンドを確認してください。",
-    adminHelpTopic: `トピックモード
-
-ユーザーのトピック内：
-/user — ユーザー情報を表示
-/block — ユーザーをブロックしてトピックを削除
-/unblock — ブロックを解除
-/close — トピックを閉じる（新着時に再開し、ブロックはしません）
-/status — 過去24時間の処理状況を表示
-
-Bot との個別チャット、または管理グループ内のどこでも（General を含む）：
-/filters — スパム対策の設定をまとめて表示
-/keywords — キーワードのブロックリスト（add／del／clear）
-/regex — 正規表現ルール（add／del／clear）
-/blocktypes — 即ブロックするメッセージの種類（on／off）
-/ai — AI 判定（on／off、threshold）
-/blocked — ブロック一覧を表示
-/unblock USER_ID — ID でブロックを解除
-/blocknotice — 自動ブロック通知（on／off）
-/blockreply — ブロック時の返信（自動と手動を別々に設定）
-グループが使えない間はメッセージをこの個別チャットに転送し、返信すると相手に届きます。
-
-トピック内の通常のメッセージは、そのユーザーに送られます。`,
-    adminHelpDirect: `管理者個別チャットモード
-
-転送されたメッセージへの返信：
-/user — ユーザー情報を表示
-/block — ユーザーをブロック
-/unblock — ブロックを解除
-
-Bot との個別チャット：
-/status — 過去24時間の処理状況を表示
-/filters — スパム対策の設定をまとめて表示
-/keywords — キーワードのブロックリスト（add／del／clear）
-/regex — 正規表現ルール（add／del／clear）
-/blocktypes — 即ブロックするメッセージの種類（on／off）
-/ai — AI 判定（on／off、threshold）
-/blocked — ブロック一覧を表示
-/unblock USER_ID — ID でブロックを解除
-/blocknotice — 自動ブロック通知（on／off）
-/blockreply — ブロック時の返信（自動と手動を別々に設定）
-
-通常の返信は、そのユーザーに送られます。`,
+    adminHelpTopic: "トピックモード：ユーザーのトピックでそのまま返信できます。\n\nトピック内：\n/block — ブロックしてトピックを削除\n/close — トピックを閉じる（新着時に再開）\n/user — ユーザー情報\n/unblock — ブロックを解除\n\n個別チャットまたは管理グループのどこでも：\n/filters — フィルター設定（設定コマンドはすべてこの中）\n/blocked — ブロック一覧\n/unblock USER_ID — ID でブロックを解除\n/status — 過去24時間の処理状況\n/start — コマンドメニューを更新\n\nグループが使えない間はメッセージを個別チャットに転送し、返信すると相手に届きます。",
+    adminHelpDirect: "個別チャットモード：転送されたメッセージに返信してください。\n\n転送されたメッセージへの返信：\n/block — ブロック\n/user — ユーザー情報\n/unblock — ブロックを解除\n\nそのまま送信：\n/filters — フィルター設定（設定コマンドはすべてこの中）\n/blocked — ブロック一覧\n/unblock USER_ID — ID でブロックを解除\n/status — 過去24時間の処理状況\n/start — コマンドメニューを更新",
     adminStatus: "過去24時間の処理状況",
     statusDone: "完了",
     statusProcessing: "処理中",
@@ -283,14 +192,11 @@ Bot との個別チャット：
     failureProcessing: "データ処理の失敗",
     unknown: "取得できません",
     notBlocked: "ブロック中のユーザーが見つかりません。",
-    command_start: "コマンドメニューを更新",
-    command_help: "管理コマンドを表示",
-    command_status: "過去24時間の状況を表示",
-    command_user: "ユーザー情報を表示",
-    command_block: "ユーザーをブロック",
-    command_unblock: "ブロックを解除",
-    command_close: "ユーザートピックを閉じる",
-    command_keywords: "キーワードのブロックリストを管理",
+    command_help: "コマンド案内",
+    command_status: "処理状況",
+    command_user: "ユーザー情報",
+    command_block: "ブロック",
+    command_close: "トピックを閉じる",
     unsupportedMessage: "この種類のメッセージは転送できません。テキストまたは一般的なメディアで再度お試しください。",
     deliveryFailed: "メッセージを届けられませんでした。相手が Bot をブロックしているか、この種類のメッセージを転送できない可能性があります。",
     albumFailed: "アルバムを完全には届けられませんでした。相手が Bot をブロックしているか、対応していない内容が含まれている可能性があります。",
@@ -330,25 +236,21 @@ Bot との個別チャット：
     aiOff: "無効",
     aiThresholdInvalid: "変更していません：しきい値は 50〜99 にしてください。",
     aiControls: "/ai on — 有効にする\n/ai off — 無効にする\n/ai threshold 数値 — ブロックのしきい値（50〜99、大きいほど慎重）\nキーワード・正規表現・種類のどれにも一致しなかった場合だけ、知らない相手のテキストやキャプションを Workers AI（{model}）で判定します。失敗・タイムアウト・無料枠超過のときはそのまま転送します。編集後のメッセージは判定しません。",
-    filterTitle: "スパム対策の設定（まだ返信も解除もしていないユーザーだけが対象）",
+    filterTitle: "フィルター設定",
     filterKeywords: "キーワード",
     filterPatterns: "正規表現",
-    filterTypes: "ブロックする種類",
+    filterTypes: "メッセージの種類",
     filterAi: "AI 判定",
     filterNotice: "ブロック通知",
-    filterReply: "自動ブロック時の返信",
-    filterManualReply: "手動ブロック時の返信",
+    filterReply: "ブロック時の返信",
+    filterReplyState: "自動は{auto}、手動は{manual}",
     filterCount: "{count} 件",
-    filterNone: "なし",
     filterOn: "有効",
     filterOff: "無効",
     filterSet: "設定済み",
     filterUnset: "未設定",
-    filterFooter: "ブロック（自動・/block とも）すると、そのユーザーのトピックを削除します。",
-    command_filters: "スパム対策の設定を表示",
-    command_regex: "正規表現ルールを管理",
-    command_blocktypes: "即ブロックする種類を設定",
-    command_ai: "AI 判定を設定",
+    filterFooter: "コマンドをタップして確認・変更できます。\nまだ返信も解除もしていないユーザーだけが対象です。ブロックすると相手のトピックを削除します。",
+    command_filters: "フィルター設定",
     fieldSeparator: "："
   },
   en: {
@@ -381,9 +283,7 @@ Bot との個別チャット：
     blockedListLatest: " (latest {count} shown)",
     blockedListEmpty: "No users are blocked.",
     blockedListHint: "Use /unblock USER_ID to unblock.",
-    command_blocked: "Show blocked users",
-    command_blocknotice: "Manage auto-block notices",
-    command_blockreply: "Set the auto-block reply",
+    command_blocked: "Blocked users",
     blockReplyCurrent: "Reply sent to auto-blocked users:",
     blockReplyEmpty: "Auto-blocked users get no reply (default).",
     blockReplyControls: "/blockreply text — Set the auto-block reply (multiple lines allowed)\n/blockreply off — Send no reply on auto-blocks\n/blockreply manual text — Set the manual-block reply\n/blockreply manual off — Send no reply on manual blocks\nThe reply is sent once, at the moment of the block.",
@@ -399,48 +299,8 @@ Bot との個別チャット：
     blocked: "User blocked.",
     unblocked: "User unblocked.",
     unknownCommand: "Unknown command. Use /help to see available commands.",
-    adminHelpTopic: `Topic mode
-
-In a user's topic:
-/user — Show user details
-/block — Block this user and delete the topic
-/unblock — Unblock this user
-/close — Close the topic; new messages reopen it, without blocking the user
-/status — Show processing status for the past 24 hours
-
-In your private chat with the bot, or anywhere in the admin group (including General):
-/filters — Show all anti-spam settings
-/keywords — Keyword blocklist; use add/del/clear to edit it
-/regex — Regex rules; use add/del/clear to edit them
-/blocktypes — Message types that are blocked outright; use on/off
-/ai — AI check; use on/off or threshold
-/blocked — Show blocked users
-/unblock USER_ID — Unblock by ID
-/blocknotice — Auto-block notices; use on/off
-/blockreply — Replies sent when blocking, set separately for auto and manual blocks
-If the group is unavailable, messages are relayed to this private chat instead; reply to send them back.
-
-Regular messages in the topic go to that user.`,
-    adminHelpDirect: `Admin private-chat mode
-
-Reply to a relayed message:
-/user — Show user details
-/block — Block this user
-/unblock — Unblock this user
-
-In your private chat with the bot:
-/status — Show processing status for the past 24 hours
-/filters — Show all anti-spam settings
-/keywords — Keyword blocklist; use add/del/clear to edit it
-/regex — Regex rules; use add/del/clear to edit them
-/blocktypes — Message types that are blocked outright; use on/off
-/ai — AI check; use on/off or threshold
-/blocked — Show blocked users
-/unblock USER_ID — Unblock by ID
-/blocknotice — Auto-block notices; use on/off
-/blockreply — Replies sent when blocking, set separately for auto and manual blocks
-
-Regular replies go to that user.`,
+    adminHelpTopic: "Topic mode: just reply in the user's topic.\n\nIn a topic:\n/block — Block the user and delete the topic\n/close — Close the topic; new messages reopen it\n/user — User details\n/unblock — Unblock the user\n\nIn private chat or anywhere in the admin group:\n/filters — Filter settings, with every settings command\n/blocked — Blocked users\n/unblock USER_ID — Unblock by ID\n/status — Processing status, past 24 hours\n/start — Refresh the command menu\n\nIf the group is unavailable, messages are relayed to your private chat; reply there to answer.",
+    adminHelpDirect: "Private-chat mode: reply to a relayed message.\n\nAs a reply to a relayed message:\n/block — Block the user\n/user — User details\n/unblock — Unblock the user\n\nOn their own:\n/filters — Filter settings, with every settings command\n/blocked — Blocked users\n/unblock USER_ID — Unblock by ID\n/status — Processing status, past 24 hours\n/start — Refresh the command menu",
     adminStatus: "Processing status — past 24 hours",
     statusDone: "Completed",
     statusProcessing: "Processing",
@@ -459,14 +319,11 @@ Regular replies go to that user.`,
     failureProcessing: "Data processing failed",
     unknown: "Unavailable",
     notBlocked: "No blocked user was found.",
-    command_start: "Refresh command menus",
-    command_help: "Show admin commands",
-    command_status: "Show past 24-hour status",
-    command_user: "Show user details",
+    command_help: "Command help",
+    command_status: "Relay status",
+    command_user: "User details",
     command_block: "Block user",
-    command_unblock: "Unblock user",
-    command_close: "Close user topic",
-    command_keywords: "Manage keyword blocklist",
+    command_close: "Close topic",
     unsupportedMessage: "This type of message cannot be forwarded. Please try text or a standard media message.",
     deliveryFailed: "Message could not be delivered. The recipient may have blocked the bot, or this message type may not be supported.",
     albumFailed: "The album could not be delivered in full. The recipient may have blocked the bot, or it may contain unsupported content.",
@@ -506,25 +363,21 @@ Regular replies go to that user.`,
     aiOff: "off",
     aiThresholdInvalid: "Not changed: the threshold must be between 50 and 99.",
     aiControls: "/ai on — Turn on\n/ai off — Turn off\n/ai threshold number — Block threshold (50–99; higher is more cautious)\nOnly when no keyword, regex or message type matched does a stranger's text or caption go to Workers AI ({model}). Errors, timeouts or an exhausted free quota relay the message as usual. Edited messages are not checked again.",
-    filterTitle: "Anti-spam settings (only users you have not replied to or unblocked are checked)",
+    filterTitle: "Filter settings",
     filterKeywords: "Keywords",
-    filterPatterns: "Regex",
-    filterTypes: "Blocked types",
+    filterPatterns: "Regex rules",
+    filterTypes: "Message types",
     filterAi: "AI check",
     filterNotice: "Block notices",
-    filterReply: "Auto-block reply",
-    filterManualReply: "Manual-block reply",
+    filterReply: "Block replies",
+    filterReplyState: "auto {auto}, manual {manual}",
     filterCount: "{count}",
-    filterNone: "none",
     filterOn: "on",
     filterOff: "off",
     filterSet: "set",
     filterUnset: "not set",
-    filterFooter: "Any block (automatic or /block) deletes the user's topic.",
-    command_filters: "Show all anti-spam settings",
-    command_regex: "Manage regex rules",
-    command_blocktypes: "Set message types blocked outright",
-    command_ai: "Configure the AI check",
+    filterFooter: "Tap a command to view or change it.\nOnly users you have not replied to or unblocked are checked. Blocking deletes the user's topic.",
+    command_filters: "Filter settings",
     fieldSeparator: ": "
   }
 };
