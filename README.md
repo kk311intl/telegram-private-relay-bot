@@ -2,7 +2,7 @@
 
 [中文](#zh) · [日本語](#ja) · [English](#en)
 
-Version: v1.7.1 · License: [GPL-3.0-only](LICENSE)
+Version: v1.8.0 · License: [GPL-3.0-only](LICENSE)
 
 <a id="zh"></a>
 
