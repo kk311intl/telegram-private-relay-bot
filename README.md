@@ -127,16 +127,24 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 | 使用位置 | 指令 | 用途 |
 |---|---|---|
 | 使用者私訊 Bot | `/start`、`/help`、`/id` | 歡迎訊息、使用說明、自己的 User ID |
-| 管理者私訊 Bot 或管理群組 | `/start`、`/help`、`/status` | 設定選單、查指令、查近 24 小時處理狀態與 Webhook 待處理數 |
+| 管理者私訊 Bot 或管理群組 | `/start`、`/help`、`/status` | 開啟按鈕選單、查指令、查近 24 小時處理狀態與 Webhook 待處理數 |
 | 管理者私訊 Bot 或管理群組 | `/unblock USER_ID` | 依 ID 解封，適用於自動封鎖或已無話題的使用者 |
 | 管理者私訊 Bot 或管理群組 | `/keywords`、`/keywords add 詞1,詞2`、`/keywords del 詞1,詞2`、`/keywords clear` | 查看、加入、移除或清空關鍵字黑名單 |
 | 管理者私訊 Bot 或管理群組 | `/blocked`、`/blocknotice`、`/blocknotice on`、`/blocknotice off` | 查看封鎖清單；查看或開關自動封鎖通知 |
 | 管理者私訊 Bot 或管理群組 | `/filters`、`/regex`、`/blocktypes`、`/ai` | 查看所有反垃圾設定；管理正則規則、直接封鎖的訊息類型與 AI 判斷 |
 | 管理者私訊 Bot 或管理群組 | `/blockreply`、`/blockreply 文字`、`/blockreply off`、`/blockreply manual 文字`、`/blockreply manual off` | 查看、設定或關閉自動封鎖與手動封鎖當下給對方的回覆 |
-| 管理群組的使用者話題 | `/user`、`/block`、`/unblock`、`/close`、`/help`、`/status` | 查資料、封鎖（並刪除話題）／解封、關閉話題、查指令／狀態 |
+| 管理群組的使用者話題 | `/start`、`/user`、`/block`、`/unblock`、`/close`、`/help`、`/status` | 顯示該使用者的按鈕、查資料、封鎖（並刪除話題）／解封、關閉話題、查指令／狀態 |
 | 管理者私訊模式，管理者回覆轉來的訊息 | `/user`、`/block`、`/unblock` | 操作該訊息所屬的使用者 |
 
-管理權限只認 `ADMIN_USER_ID`。管理者在私訊或管理群組傳送 `/start`，會更新預設使用者選單及本人可見的管理選單（只列常用的 `/filters`、`/blocked`、`/status`、`/help`；群組另有只在使用者話題內有效的 `/block`、`/close`、`/user`；其他指令從 `/filters` 點選，或直接輸入），並為一般 HTTPS Webhook 補訂閱 `callback_query`；自訂憑證的 Webhook 須自行更新訂閱。選單不會在每則訊息重設。
+`/start` 依傳送的位置顯示對應的按鈕：
+
+- **私訊或 General**：管理選單，可開啟過濾設定、封鎖清單、處理狀態與指令說明。開關、訊息類型與 AI 門檻直接點按鈕切換；關鍵字、正則與回覆文字要用指令輸入。
+- **使用者的話題**：封鎖、關閉話題、查看資料。新話題的資料卡會自動附上；舊話題傳一次 `/start` 就會出現。
+- **私訊模式**：每位使用者的資訊標頭附封鎖與資料按鈕。
+
+封鎖要再按一次確認。封鎖通知附解除封鎖按鈕。按鈕只有管理者能操作。
+
+管理權限只認 `ADMIN_USER_ID`。管理者在私訊或管理群組傳送 `/start`，會更新預設使用者選單及本人可見的管理選單（只列 `/start` 一個入口，其他指令仍可直接輸入），並為一般 HTTPS Webhook 補訂閱 `callback_query`；自訂憑證的 Webhook 須自行更新訂閱。選單不會在每則訊息重設。
 
 話題模式的群組無法使用時（Bot 被移出、被禁言或失去權限、群組關閉話題功能或已不存在），使用者訊息與相簿會改轉到管理者私訊，附上使用者資料；對方不會收到錯誤提示。管理者在私訊回覆或編輯這些轉來的訊息即可送回，並私訊收到「群組無法使用」與原因，每小時最多一則。自動封鎖通知發不到 General 時也改發私訊。群組修復後，新訊息自動回到話題，無須切換設定。單一話題被關閉或刪除仍照原方式重開或重建；Telegram 暫時錯誤交給重試，不改走私訊。
 
@@ -170,7 +178,7 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 
 任何封鎖（自動封鎖或話題內的 `/block`）都會刪除該使用者的話題；手動封鎖的確認改發到 General。已封鎖的人若還留著話題，在話題內再傳一次 `/block` 即可刪除。解封後對方再傳訊息，會開新的話題。手動封鎖也可以設定給對方的回覆：`/blockreply manual 文字`，用 `/blockreply manual off` 關閉；自動封鎖的回覆仍用 `/blockreply 文字` 設定。
 
-所有設定指令（`/filters`、`/keywords`、`/regex`、`/blocktypes`、`/ai`、`/blocked`、`/blocknotice`、`/blockreply`、`/unblock USER_ID`）都能在管理者私訊，或管理群組任一處（含 General）使用，回覆會出現在下指令的位置。`/filters` 一次列出所有反垃圾設定，點其中的指令即可查看或修改。規則與類型檢查都在記憶體內進行，不增加 D1 用量。
+所有設定指令（`/filters`、`/keywords`、`/regex`、`/blocktypes`、`/ai`、`/blocked`、`/blocknotice`、`/blockreply`、`/unblock USER_ID`）都能在管理者私訊，或管理群組任一處（含 General）使用，回覆會出現在下指令的位置。`/filters` 用按鈕列出所有反垃圾設定。規則與類型檢查都在記憶體內進行，不增加 D1 用量。
 
 升級前套用 `0008_keyword_blocklist.sql`、`0009_block_notice.sql`、`0010_group_fallback.sql`、`0011_keyword_exemption.sql` 與 `0012_spam_filters.sql`；`0012` 預設開啟四種訊息類型的封鎖與 AI 判斷；`0011` 會把已被管理者回覆過的既有使用者設為免比對。原有的算術驗證與 `/captcha` 已移除，舊的 `CAPTCHA_ENABLED` 變數會被忽略；舊資料欄位保留不刪。升級時仍在答題的使用者之後直接轉送，暫存的第一則訊息不再補送。
 
@@ -330,16 +338,24 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 | 使用場所 | コマンド | 用途 |
 |---|---|---|
 | Bot との個別チャット（ユーザー） | `/start`、`/help`、`/id` | 開始時のメッセージ、使い方、自分の User ID |
-| Bot との個別チャット（管理者）または管理グループ | `/start`、`/help`、`/status` | メニュー設定、コマンド案内、過去24時間の処理状況と Webhook 保留件数 |
+| Bot との個別チャット（管理者）または管理グループ | `/start`、`/help`、`/status` | ボタンメニュー、コマンド案内、過去24時間の処理状況と Webhook 保留件数 |
 | Bot との個別チャット（管理者）または管理グループ | `/unblock USER_ID` | ID による解除。自動ブロックやトピックのないユーザーにも使えます |
 | Bot との個別チャット（管理者）または管理グループ | `/keywords`、`/keywords add 語1,語2`、`/keywords del 語1,語2`、`/keywords clear` | キーワードのブロックリストの表示、追加、削除、全削除 |
 | Bot との個別チャット（管理者）または管理グループ | `/blocked`、`/blocknotice`、`/blocknotice on`、`/blocknotice off` | ブロック一覧の表示、自動ブロック通知の表示と切り替え |
 | Bot との個別チャット（管理者）または管理グループ | `/filters`、`/regex`、`/blocktypes`、`/ai` | スパム対策の設定一覧、正規表現ルール・即ブロックする種類・AI 判定の管理 |
 | Bot との個別チャット（管理者）または管理グループ | `/blockreply`、`/blockreply 文字`、`/blockreply off`、`/blockreply manual 文字`、`/blockreply manual off` | 自動ブロック時と手動ブロック時に相手へ送る返信の表示・設定・無効化 |
-| 管理グループのユーザートピック | `/user`、`/block`、`/unblock`、`/close`、`/help`、`/status` | 情報表示、ブロック（トピックも削除）／解除、トピックを閉じる、案内／状況確認 |
+| 管理グループのユーザートピック | `/start`、`/user`、`/block`、`/unblock`、`/close`、`/help`、`/status` | そのユーザーのボタン、情報表示、ブロック（トピックも削除）／解除、トピックを閉じる、案内／状況確認 |
 | 管理者個別チャットモードで転送メッセージへの管理者の返信 | `/user`、`/block`、`/unblock` | そのメッセージのユーザーを操作 |
 
-管理権限は `ADMIN_USER_ID` だけで判定します。管理者が個別チャットか管理グループで `/start` を送ると（メニューはよく使う `/filters`、`/blocked`、`/status`、`/help` だけで、グループにはユーザーのトピック内で使う `/block`、`/close`、`/user` が加わります。その他は `/filters` からタップするか、直接入力します）、既定のユーザー用メニューと本人専用の管理メニューを更新し、通常の HTTPS Webhook に `callback_query` を追加します。独自の証明書を使う Webhook は手動で更新してください。メニューはメッセージごとに設定し直しません。
+`/start` は送った場所に合わせたボタンを表示します。
+
+- **個別チャットまたは General**：管理メニュー。フィルター設定、ブロック一覧、処理状況、コマンド案内を開けます。オン・オフ、メッセージの種類、AI のしきい値はボタンで切り替え、キーワード、正規表現、返信文はコマンドで入力します。
+- **ユーザーのトピック**：ブロック、トピックを閉じる、情報表示。新しいトピックの情報カードには自動で付きます。以前のトピックでは `/start` を一度送ると表示されます。
+- **個別チャットモード**：各ユーザーの情報ヘッダーにブロックと情報表示のボタンが付きます。
+
+ブロックは確認のためもう一度タップします。ブロック通知には解除ボタンが付きます。ボタンを操作できるのは管理者だけです。
+
+管理権限は `ADMIN_USER_ID` だけで判定します。管理者が個別チャットか管理グループで `/start` を送ると（メニューに表示するのは `/start` だけです。その他のコマンドも直接入力できます）、既定のユーザー用メニューと本人専用の管理メニューを更新し、通常の HTTPS Webhook に `callback_query` を追加します。独自の証明書を使う Webhook は手動で更新してください。メニューはメッセージごとに設定し直しません。
 
 トピックモードのグループが使えない場合（Bot の削除・発言制限・権限の取り消し、トピック機能の無効化、グループの消失）、ユーザーのメッセージとアルバムはユーザー情報付きで管理者の個別チャットに転送し、相手にはエラーを表示しません。管理者は転送されたメッセージに個別チャットで返信・編集すれば相手に届きます。「グループが使えない」旨と原因は1時間に最大1回通知します。自動ブロック通知が General に送れない場合も個別チャットに送ります。グループが復旧すると、新しいメッセージは設定変更なしでトピックに戻ります。個別トピックの終了や削除は従来どおり再開・再作成し、Telegram の一時的なエラーは個別チャットに切り替えず再試行します。
 
@@ -373,7 +389,7 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 
 ブロック（自動、またはトピック内の `/block`）すると、そのユーザーのトピックを削除します。手動ブロックの確認は General に送ります。ブロック済みのユーザーのトピックが残っている場合は、その中でもう一度 `/block` を送ると削除できます。解除後に相手が再度送ると新しいトピックを作ります。手動ブロック時の返信も `/blockreply manual 文字` で設定でき、`/blockreply manual off` で無効にできます。自動ブロック時の返信は引き続き `/blockreply 文字` で設定します。
 
-設定コマンド（`/filters`、`/keywords`、`/regex`、`/blocktypes`、`/ai`、`/blocked`、`/blocknotice`、`/blockreply`、`/unblock USER_ID`）は、管理者の個別チャットでも、管理グループ内のどこでも（General を含む）使え、返信はコマンドを送った場所に届きます。`/filters` でスパム対策の設定をまとめて確認でき、表示されたコマンドをタップすると個別に確認・変更できます。ルールと種類の照合はメモリ内で行い、D1 の使用量は増えません。
+設定コマンド（`/filters`、`/keywords`、`/regex`、`/blocktypes`、`/ai`、`/blocked`、`/blocknotice`、`/blockreply`、`/unblock USER_ID`）は、管理者の個別チャットでも、管理グループ内のどこでも（General を含む）使え、返信はコマンドを送った場所に届きます。`/filters` ではスパム対策の設定をボタンでまとめて表示します。ルールと種類の照合はメモリ内で行い、D1 の使用量は増えません。
 
 更新前に `0008_keyword_blocklist.sql`、`0009_block_notice.sql`、`0010_group_fallback.sql`、`0011_keyword_exemption.sql`、`0012_spam_filters.sql` を適用してください。`0012` は4種類のメッセージの即ブロックと AI 判定を既定で有効にします。`0011` は管理者がすでに返信したユーザーを照合対象から外します。従来の計算確認と `/captcha` は削除し、古い `CAPTCHA_ENABLED` 変数は無視されます。古いデータ列は残します。更新時に回答待ちだったユーザーはその後そのまま転送され、一時保存された最初のメッセージは自動転送されません。
 
@@ -533,16 +549,24 @@ Users message the bot privately. The admin replies in the matching topic or, in 
 | Where | Commands | Purpose |
 |---|---|---|
 | User's private chat with the bot | `/start`, `/help`, `/id` | Welcome message, instructions, own User ID |
-| Admin's private chat or the admin group | `/start`, `/help`, `/status` | Set command menu, show help, see 24-hour processing and webhook pending count |
+| Admin's private chat or the admin group | `/start`, `/help`, `/status` | Open the button menu, show help, see 24-hour processing and webhook pending count |
 | Admin's private chat or the admin group | `/unblock USER_ID` | Unblock by ID, including auto-blocked users and users without a topic |
 | Admin's private chat or the admin group | `/keywords`, `/keywords add word1,word2`, `/keywords del word1,word2`, `/keywords clear` | Show, add to, remove from, or clear the keyword blocklist |
 | Admin's private chat or the admin group | `/blocked`, `/blocknotice`, `/blocknotice on`, `/blocknotice off` | Show blocked users; show or toggle auto-block notices |
 | Admin's private chat or the admin group | `/filters`, `/regex`, `/blocktypes`, `/ai` | Show all anti-spam settings; manage regex rules, message types blocked outright, and the AI check |
 | Admin's private chat or the admin group | `/blockreply`, `/blockreply text`, `/blockreply off`, `/blockreply manual text`, `/blockreply manual off` | Show, set, or turn off the replies sent at the moment of an auto-block or a manual block |
-| User topic in the admin group | `/user`, `/block`, `/unblock`, `/close`, `/help`, `/status` | User details, block (and delete the topic)/unblock, close topic, help/status |
+| User topic in the admin group | `/start`, `/user`, `/block`, `/unblock`, `/close`, `/help`, `/status` | That user's buttons, user details, block (and delete the topic)/unblock, close topic, help/status |
 | Admin private-chat mode: reply to a relayed message | `/user`, `/block`, `/unblock` | Act on the user belonging to that message |
 
-Only `ADMIN_USER_ID` grants admin access. The admin sends `/start` privately or in the admin group to refresh the default user menu and their admin menus (only the common `/filters`, `/blocked`, `/status`, and `/help`; the group menu adds `/block`, `/close`, and `/user`, which only work in a user's topic; tap the other commands in `/filters` or type them), and subscribe standard HTTPS webhooks to `callback_query`. Webhooks with a custom certificate need a manual subscription update. Menus are not reset on every message.
+`/start` shows the buttons that fit the place it is sent from:
+
+- **Private chat or General**: the admin menu, with filter settings, blocked users, status, and help. Switches, message types, and the AI threshold change with a tap; keywords, regex rules, and reply texts are typed as commands.
+- **A user's topic**: block, close the topic, and user details. New topics get them on the user card; in an older topic, send `/start` once.
+- **Private-chat mode**: each user header has block and details buttons.
+
+Blocking asks for a second tap. Block notices carry an unblock button. Only the admin can use the buttons.
+
+Only `ADMIN_USER_ID` grants admin access. The admin sends `/start` privately or in the admin group to refresh the default user menu and their admin menus (they list only `/start`; every other command still works when typed), and subscribe standard HTTPS webhooks to `callback_query`. Webhooks with a custom certificate need a manual subscription update. Menus are not reset on every message.
 
 If the topic-mode group becomes unusable (the bot is removed, muted, or loses its rights, topics are disabled, or the group no longer exists), user messages and albums are relayed to the admin's private chat with the user's details, and the sender sees no error. The admin replies to or edits those relayed messages privately to answer, and receives a "group unavailable" alert with the reason at most once an hour. Auto-block notices that cannot reach General also go to the private chat. Once the group works again, new messages return to topics with no setting change. A single closed or deleted topic is still reopened or recreated as before, and temporary Telegram errors are retried instead of switching to the private chat.
 
@@ -576,7 +600,7 @@ Like keywords, these rules only check users the admin has not replied to or unbl
 
 Any block (automatic, or `/block` in a topic) deletes the user's topic; a manual block is confirmed in General instead. If a blocked user's topic is still there, send `/block` in it again to delete it. If the user writes again after an unblock, a new topic is opened. Manual blocks can also send the user a reply: set it with `/blockreply manual text` and turn it off with `/blockreply manual off`. The auto-block reply is still set with `/blockreply text`.
 
-All settings commands (`/filters`, `/keywords`, `/regex`, `/blocktypes`, `/ai`, `/blocked`, `/blocknotice`, `/blockreply`, `/unblock USER_ID`) work in the admin's private chat and anywhere in the admin group, including General, and reply where the command was sent. `/filters` lists all anti-spam settings at once; tap a command in it to view or change that setting. Rule and type checks run in memory and add no D1 usage.
+All settings commands (`/filters`, `/keywords`, `/regex`, `/blocktypes`, `/ai`, `/blocked`, `/blocknotice`, `/blockreply`, `/unblock USER_ID`) work in the admin's private chat and anywhere in the admin group, including General, and reply where the command was sent. `/filters` shows all anti-spam settings as buttons. Rule and type checks run in memory and add no D1 usage.
 
 Apply `0008_keyword_blocklist.sql`, `0009_block_notice.sql`, `0010_group_fallback.sql`, `0011_keyword_exemption.sql`, and `0012_spam_filters.sql` before upgrading. `0012` turns on blocking of the four message types and the AI check by default. `0011` exempts existing users the admin has already replied to. The arithmetic check and `/captcha` were removed, and an old `CAPTCHA_ENABLED` variable is ignored. Old data columns are kept. Users still answering a question when you upgrade are relayed directly afterwards; their staged first message is not replayed.
 

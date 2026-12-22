@@ -140,7 +140,7 @@ test("未設定管理群組時，管理者仍可使用 /start", async () => {
       BOT_TOKEN: "test-token",
       ADMIN_USER_ID: "1"
     });
-    assert.match(sentPayload.text, /管理者私訊模式/);
+    assert.match(sentPayload.text, /管理選單[\s\S]*回覆 Bot 轉來的訊息/);
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -162,8 +162,8 @@ test("管理者回覆依部署語言，不依 Telegram 使用者語言", async (
         text: "/start"
       } }, { BOT_TOKEN: "test-token", ADMIN_USER_ID: "1", BOT_LANGUAGE: language });
     }
-    assert.match(sent[0], /管理者個別チャットモード/);
-    assert.match(sent[1], /Admin private-chat mode/);
+    assert.match(sent[0], /管理メニュー/);
+    assert.match(sent[1], /Admin menu/);
   } finally {
     globalThis.fetch = originalFetch;
   }
