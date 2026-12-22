@@ -16,6 +16,17 @@ const WORD_CHAR = /[\p{Script=Latin}\p{Nd}_]/u;
 const BLOCKED_LIST_LIMIT = 30;
 const GROUP_ALERT_SECONDS = 3600;
 const MAX_BLOCK_REPLY_LENGTH = 1000;
+const MAX_PATTERNS = 30;
+const MAX_PATTERN_LENGTH = 200;
+// Message kinds that ordinary contacts have no reason to send; spam bots use them to dodge text filters.
+const BLOCK_TYPES = ["poll", "checklist", "buttons", "contact"];
+const AI_MODEL = "@cf/meta/llama-3.1-8b-instruct-fast";
+const AI_TIMEOUT_MS = 8000;
+const AI_MAX_CHARS = 1500;
+const AI_PROMPT = "你是 Telegram 私訊的垃圾訊息分類器。輸入是陌生人第一次私訊管理者的顯示名稱與內容。"
+  + "判斷是否為廣告、引流、詐騙、賭博、色情、刷單兼職、投資帶單、帳號或銀行卡買賣、群發推銷。"
+  + "正常的詢問、求助、閒聊、技術討論或合作洽談，即使提到金錢、加密貨幣或連結也不算。"
+  + "只輸出一個 JSON 物件：{\"is_spam\": true 或 false, \"confidence\": 0 到 1 的數字}。";
 const USER_LANGUAGES = { zh: "中文", en: "English", ja: "日本語" };
 let botIdentity;
 let languageWebhookToken;
@@ -180,24 +191,8 @@ async function processAdminPrivateMessage(message, env) {
     return;
   }
   if (command === "status") return sendAdminStatus(message.chat.id, undefined, env);
-  if (command === "keywords") return processKeywordCommand(message, env);
-  if (command === "blocknotice") return processBlockNoticeCommand(message, env);
-  if (command === "blockreply") return processBlockReplyCommand(message, env);
-  if (command === "blocked") return sendBlockedList(message, env);
+  if (await processAdminSettingsCommand(command, message, env)) return;
   if (command === "unblock") {
-    const targetId = /^\/unblock(?:@[A-Za-z0-9_]+)?\s+(\d+)\s*$/i.exec(message.text.trim())?.[1];
-    if (targetId) {
-      // An unblock is the admin's judgment that the user is legitimate, so keywords stop applying to them.
-      const result = await env.BOT_DB.prepare(`
-        UPDATE users SET blocked = 0, blocked_notice_at = 0, keyword_exempt = 1, updated_at = ?
-        WHERE user_id = ? AND blocked = 1
-      `).bind(Math.floor(Date.now() / 1000), targetId).run();
-      await telegram(env, "sendMessage", {
-        chat_id: message.chat.id,
-        text: t(env.BOT_LANGUAGE, Number(result.meta?.changes || 0) === 1 ? "unblocked" : "notBlocked")
-      });
-      return;
-    }
     if (env.ADMIN_GROUP_ID && !message.reply_to_message) {
       await telegram(env, "sendMessage", {
         chat_id: message.chat.id,
@@ -213,6 +208,46 @@ async function processAdminPrivateMessage(message, env) {
   return sendAdminReplyHint(message, env, "topicRequired");
 }
 
+const SETTINGS_COMMANDS = ["filters", "keywords", "regex", "blocktypes", "ai", "blocked", "blocknotice", "blockreply"];
+
+// Settings work the same from the admin's private chat and from anywhere in the admin group.
+async function processAdminSettingsCommand(command, message, env) {
+  if (command === "filters") await sendFilterOverview(message, env);
+  else if (command === "keywords") await processKeywordCommand(message, env);
+  else if (command === "regex") await processPatternCommand(message, env);
+  else if (command === "blocktypes") await processBlockTypesCommand(message, env);
+  else if (command === "ai") await processAiCommand(message, env);
+  else if (command === "blocknotice") await processBlockNoticeCommand(message, env);
+  else if (command === "blockreply") await processBlockReplyCommand(message, env);
+  else if (command === "blocked") await sendBlockedList(message, env);
+  else if (command === "unblock") {
+    const targetId = /^\/unblock(?:@[A-Za-z0-9_]+)?\s+(\d+)\s*$/i.exec(message.text.trim())?.[1];
+    if (!targetId) return false;
+    // An unblock is the admin's judgment that the user is legitimate, so filters stop applying to them.
+    const result = await env.BOT_DB.prepare(`
+      UPDATE users SET blocked = 0, blocked_notice_at = 0, keyword_exempt = 1, updated_at = ?
+      WHERE user_id = ? AND blocked = 1
+    `).bind(Math.floor(Date.now() / 1000), targetId).run();
+    await telegram(env, "sendMessage", {
+      ...replyTarget(message),
+      text: t(env.BOT_LANGUAGE, Number(result.meta?.changes || 0) === 1 ? "unblocked" : "notBlocked")
+    });
+  } else return false;
+  return true;
+}
+
+// Answers in the chat (and group topic) the command came from.
+function replyTarget(message) {
+  return message.chat.type === "private" || !message.is_topic_message
+    ? { chat_id: message.chat.id }
+    : { chat_id: message.chat.id, message_thread_id: message.message_thread_id };
+}
+
+// update_id grows across every chat, unlike message_id, so it orders commands from private chat and group alike.
+function commandOrder(message, env) {
+  return env._updateLease?.id ?? message.message_id;
+}
+
 async function configureAdminMenu(env) {
   const language = env.BOT_LANGUAGE;
   const commands = (names, prefix = "command_") => names.map((command) => ({
@@ -223,13 +258,13 @@ async function configureAdminMenu(env) {
     await telegram(env, "setMyCommands", {
       scope: { type: "chat", chat_id: env.ADMIN_USER_ID },
       commands: commands(env.ADMIN_GROUP_ID
-        ? ["start", "help", "status", "keywords", "blocked", "blocknotice", "blockreply", "unblock"]
-        : ["start", "help", "status", "keywords", "blocked", "blocknotice", "blockreply", "user", "block", "unblock"])
+        ? ["start", "help", "status", ...SETTINGS_COMMANDS, "unblock"]
+        : ["start", "help", "status", ...SETTINGS_COMMANDS, "user", "block", "unblock"])
     });
     if (env.ADMIN_GROUP_ID) {
       await telegram(env, "setMyCommands", {
         scope: { type: "chat_member", chat_id: env.ADMIN_GROUP_ID, user_id: Number(env.ADMIN_USER_ID) },
-        commands: commands(["help", "status", "user", "block", "unblock", "close"])
+        commands: commands(["help", "status", "user", "block", "unblock", "close", ...SETTINGS_COMMANDS])
       });
     }
     await telegram(env, "setMyCommands", {
@@ -358,10 +393,10 @@ async function processUserMessage(message, env) {
     await telegram(env, "sendMessage", { chat_id: message.chat.id, text: userText(env, "unknownCommand") });
     return;
   }
-  // Matches are dropped and the sender is blocked before any profile, topic or route is written.
-  // Once the admin has replied (or unblocked them), the conversation is real and keywords no longer apply.
-  const keyword = user?.keyword_exempt ? null : await findBlockedKeyword(message, env);
-  if (keyword) return blockByKeyword(message, keyword, env);
+  // Matches are dropped and the sender is blocked before anything new is relayed.
+  // Once the admin has replied (or unblocked them), the conversation is real and filters no longer apply.
+  const reason = user?.keyword_exempt ? null : await findSpamReason(message, env, true);
+  if (reason) return autoBlock(message, reason, env);
   if (await getMessageMap(env.BOT_DB, String(message.chat.id), message.message_id)) return;
 
   const interval = clampInteger(
@@ -544,9 +579,40 @@ function readKeywordList(value) {
   }
 }
 
+export function compilePattern(source) {
+  try {
+    return new RegExp(source, "iu");
+  } catch {
+    return null;
+  }
+}
+
+function readPatternList(value) {
+  try {
+    const list = JSON.parse(value || "[]");
+    return Array.isArray(list) ? list.filter((item) => typeof item === "string" && compilePattern(item)) : [];
+  } catch {
+    return [];
+  }
+}
+
+function readTypeList(value) {
+  try {
+    const list = JSON.parse(value ?? "[]");
+    return Array.isArray(list) ? BLOCK_TYPES.filter((type) => list.includes(type)) : [];
+  } catch {
+    return [];
+  }
+}
+
+const textOrNull = (value) => typeof value === "string" && value ? value : null;
+
 function cacheSettings(env, list, row) {
+  const patterns = readPatternList(row.spam_patterns);
   const entry = { list, normalized: list.map(normalizeKeyword), notify: row.block_notice !== 0,
-    reply: typeof row.keyword_reply === "string" && row.keyword_reply ? row.keyword_reply : null,
+    reply: textOrNull(row.keyword_reply), manualReply: textOrNull(row.manual_block_reply),
+    patterns, compiled: patterns.map(compilePattern), types: readTypeList(row.blocked_types),
+    ai: row.ai_filter !== 0, aiThreshold: Number(row.ai_threshold) || 65,
     expires: Date.now() + KEYWORD_CACHE_MS };
   keywordCache.set(env.BOT_DB, entry);
   return entry;
@@ -555,7 +621,9 @@ function cacheSettings(env, list, row) {
 async function readKeywordSettings(env) {
   const row = await env.BOT_DB.prepare(`
     SELECT blocked_keywords, keywords_message_id, block_notice, block_notice_message_id,
-      keyword_reply, keyword_reply_message_id
+      keyword_reply, keyword_reply_message_id, manual_block_reply, manual_block_reply_message_id,
+      spam_patterns, spam_patterns_message_id, blocked_types, blocked_types_message_id,
+      ai_filter, ai_threshold, ai_message_id
     FROM bot_settings WHERE id = 1
   `).first();
   if (!row) throw new RetryableError("關鍵字設定遺失，暫停處理");
@@ -588,15 +656,109 @@ function keywordSources(message) {
   ].filter((value) => typeof value === "string" && value);
 }
 
-async function findBlockedKeyword(message, env) {
-  const haystack = normalizeKeyword(keywordSources(message).join("\n"));
-  if (!haystack) return null;
-  const { list, normalized } = await loadSettings(env);
-  const index = normalized.findIndex((keyword) => matchesKeyword(haystack, keyword));
-  return index >= 0 ? list[index] : null;
+export function messageBlockType(message) {
+  if (message.poll) return "poll";
+  if (message.checklist) return "checklist";
+  if (message.contact) return "contact";
+  if ((message.reply_markup?.inline_keyboard || []).some((row) => row?.length)) return "buttons";
+  return null;
 }
 
-async function blockByKeyword(message, keyword, env) {
+// Cheap rules run first; AI is only asked when nothing else matched and it is switched on and bound.
+async function findSpamReason(message, env, allowAi) {
+  const settings = await loadSettings(env);
+  const type = allowAi ? messageBlockType(message) : null;
+  if (type && settings.types.includes(type)) return { kind: "type", detail: type };
+  const haystack = normalizeKeyword(keywordSources(message).join("\n"));
+  if (haystack) {
+    const index = settings.normalized.findIndex((keyword) => matchesKeyword(haystack, keyword));
+    if (index >= 0) return { kind: "keyword", detail: settings.list[index] };
+    const pattern = settings.compiled.findIndex((regex) => regex.test(haystack));
+    if (pattern >= 0) return { kind: "pattern", detail: settings.patterns[pattern] };
+  }
+  if (!allowAi || !settings.ai || typeof env.AI?.run !== "function") return null;
+  const score = await aiSpamScore(message, env);
+  return score !== null && score >= settings.aiThreshold / 100 ? { kind: "ai", detail: score } : null;
+}
+
+export function parseAiVerdict(result) {
+  const raw = typeof result?.response === "string" ? result.response
+    : result?.response && typeof result.response === "object" ? JSON.stringify(result.response) : "";
+  const json = /\{[\s\S]*?\}/.exec(raw)?.[0];
+  if (!json) return null;
+  try {
+    const verdict = JSON.parse(json);
+    if (typeof verdict.is_spam !== "boolean") return null;
+    if (!verdict.is_spam) return 0;
+    const confidence = Number(verdict.confidence);
+    return Number.isFinite(confidence) && confidence >= 0 && confidence <= 1 ? confidence : 0.75;
+  } catch {
+    return null;
+  }
+}
+
+// Fails open: a slow, failing or over-quota AI never blocks or delays the relay past the timeout.
+async function aiSpamScore(message, env) {
+  const text = [message.text, message.caption].filter((value) => typeof value === "string").join("\n").trim();
+  if (!text) return null;
+  const name = [message.from?.first_name, message.from?.last_name].filter(Boolean).join(" ");
+  let timer;
+  try {
+    const result = await Promise.race([
+      env.AI.run(AI_MODEL, {
+        messages: [
+          { role: "system", content: AI_PROMPT },
+          { role: "user", content: JSON.stringify({ name, text: text.slice(0, AI_MAX_CHARS) }) }
+        ],
+        max_tokens: 64,
+        temperature: 0
+      }),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("AI timeout")), AI_TIMEOUT_MS); })
+    ]);
+    return parseAiVerdict(result);
+  } catch (error) {
+    console.log(JSON.stringify({ event: "ai_filter_failed", error: sanitizeError(error) }));
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function blockReasonLine(reason, language) {
+  const separator = t(language, "fieldSeparator");
+  if (reason.kind === "type") return `${t(language, "matchedType")}${separator}${t(language, `type_${reason.detail}`)}`;
+  if (reason.kind === "ai") {
+    return `${t(language, "matchedAi")}${separator}${Math.round(reason.detail * 100)}%`;
+  }
+  const label = reason.kind === "pattern" ? "matchedPattern" : "matchedKeyword";
+  return `${t(language, label)}${separator}<code>${escapeHtml(reason.detail)}</code>`;
+}
+
+// A blocked user's topic is deleted so it stops cluttering the group; a later unblock opens a fresh one.
+async function removeUserTopic(env, userId) {
+  if (!env.ADMIN_GROUP_ID) return false;
+  const row = await env.BOT_DB.prepare("SELECT topic_id FROM users WHERE user_id = ?").bind(String(userId)).first();
+  if (!row?.topic_id) return false;
+  try {
+    await telegram(env, "deleteForumTopic", { chat_id: env.ADMIN_GROUP_ID, message_thread_id: row.topic_id });
+  } catch (error) {
+    if (!isTopicMissing(error)) {
+      console.log(JSON.stringify({ event: "topic_delete_failed", error: sanitizeError(error) }));
+      return false;
+    }
+  }
+  await clearUserTopic(env.BOT_DB, String(userId), row.topic_id);
+  return true;
+}
+
+async function sendBlockReply(env, userId, text) {
+  if (!text) return;
+  await telegram(env, "sendMessage", { chat_id: userId, text }).catch((error) => {
+    console.log(JSON.stringify({ event: "block_reply_failed", error: sanitizeError(error) }));
+  });
+}
+
+async function autoBlock(message, reason, env) {
   const now = Math.floor(Date.now() / 1000), from = message.from;
   // The notice timestamp keeps the first follow-up hour silent; later messages get the usual blocked notice.
   const result = await env.BOT_DB.prepare(`
@@ -608,23 +770,21 @@ async function blockByKeyword(message, keyword, env) {
   `).bind(String(from.id), from.username || null, from.first_name || "", from.last_name || "", now, now, now).run();
   // Only the update that actually blocked the sender reports it, so retries and floods notify once.
   if (Number(result.meta?.changes || 0) !== 1) return;
+  // Best effort from here: the block is stored, and a retry must not block, reply or notify twice.
+  const topicRemoved = await removeUserTopic(env, from.id).catch(() => false);
   const settings = await loadSettings(env);
-  // Best effort: the block is already stored, and a retry must not block, reply or notify twice.
-  if (settings.reply) {
-    await telegram(env, "sendMessage", { chat_id: from.id, text: settings.reply }).catch((error) => {
-      console.log(JSON.stringify({ event: "block_reply_failed", error: sanitizeError(error) }));
-    });
-  }
+  await sendBlockReply(env, from.id, settings.reply);
   if (!settings.notify) return;
   const language = env.BOT_LANGUAGE;
   const separator = t(language, "fieldSeparator");
   await notifyAdmin(env, [
     `<b>${t(language, "autoBlocked")}</b>`,
-    `${t(language, "matchedKeyword")}${separator}<code>${escapeHtml(keyword)}</code>`,
+    blockReasonLine(reason, language),
     `${t(language, "blockedAt")}${separator}${escapeHtml(formatDateTime(now, env))}`,
     ...identityLines(from, language),
+    topicRemoved ? t(language, "topicRemoved") : null,
     `${t(language, "unblockHint")}${separator}<code>/unblock ${escapeHtml(String(from.id))}</code>`
-  ].join("\n")).catch((error) => {
+  ].filter(Boolean).join("\n")).catch((error) => {
     console.log(JSON.stringify({ event: "block_notice_failed", error: sanitizeError(error) }));
   });
 }
@@ -662,22 +822,37 @@ export function formatDateTime(seconds, env) {
   return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}:${parts.second} (${timeZone})`;
 }
 
-async function updateKeywords(env, messageId, change) {
+const LIST_SETTINGS = {
+  keywords: { column: "blocked_keywords", order: "keywords_message_id", read: readKeywordList },
+  patterns: { column: "spam_patterns", order: "spam_patterns_message_id", read: readPatternList },
+  types: { column: "blocked_types", order: "blocked_types_message_id", read: readTypeList }
+};
+
+// Compare-and-swap update of a JSON list; retried or older commands only report the current value.
+async function updateListSetting(env, name, order, change) {
+  const { column, order: orderColumn, read } = LIST_SETTINGS[name];
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const row = await readKeywordSettings(env);
-    const current = readKeywordList(row.blocked_keywords);
-    // Retried or older commands only report the current list; they never overwrite newer edits.
-    if (row.keywords_message_id >= messageId) return { list: cacheSettings(env, current, row).list };
+    const current = read(row[column]);
+    if (row[orderColumn] >= order) {
+      cacheSettings(env, readKeywordList(row.blocked_keywords), row);
+      return { list: current };
+    }
     const next = change(current);
     if (next.error) return next;
     const result = await env.BOT_DB.prepare(`
-      UPDATE bot_settings SET blocked_keywords = ?, keywords_message_id = ?
-      WHERE id = 1 AND keywords_message_id = ? AND blocked_keywords = ?
-    `).bind(JSON.stringify(next.list), messageId, row.keywords_message_id, row.blocked_keywords).run();
-    if (Number(result.meta?.changes || 0) === 1) return { list: cacheSettings(env, next.list, row).list };
+      UPDATE bot_settings SET ${column} = ?, ${orderColumn} = ?
+      WHERE id = 1 AND ${orderColumn} = ? AND ${column} = ?
+    `).bind(JSON.stringify(next.list), order, row[orderColumn], row[column]).run();
+    if (Number(result.meta?.changes || 0) === 1) {
+      await refreshSettings(env);
+      return { list: next.list };
+    }
   }
-  throw new RetryableError("關鍵字設定同時被修改，稍後重試");
+  throw new RetryableError("設定同時被修改，稍後重試");
 }
+
+const updateKeywords = (env, order, change) => updateListSetting(env, "keywords", order, change);
 
 async function processKeywordCommand(message, env) {
   const language = env.BOT_LANGUAGE;
@@ -686,7 +861,7 @@ async function processKeywordCommand(message, env) {
   const items = match?.[2] ? parseKeywordInput(match[2]) : [];
   let outcome;
   if (action === "clear" || items.length) {
-    outcome = await updateKeywords(env, message.message_id, (current) => {
+    outcome = await updateKeywords(env, commandOrder(message, env), (current) => {
       if (action === "clear") return { list: [] };
       if (action === "del") {
         const removed = new Set(items.map(normalizeKeyword));
@@ -710,7 +885,7 @@ async function processKeywordCommand(message, env) {
       ? t(language, "keywordsList").replace("{count}", outcome.list.length) + "\n" + outcome.list.join(", ")
       : t(language, "keywordsEmpty");
   await telegram(env, "sendMessage", {
-    chat_id: message.chat.id,
+    ...replyTarget(message),
     text: summary + "\n\n" + t(language, "keywordsControls")
   });
 }
@@ -721,12 +896,12 @@ async function processBlockNoticeCommand(message, env) {
     await env.BOT_DB.prepare(`
       UPDATE bot_settings SET block_notice = ?, block_notice_message_id = ?
       WHERE id = 1 AND block_notice_message_id < ?
-    `).bind(mode === "on" ? 1 : 0, message.message_id, message.message_id).run();
+    `).bind(mode === "on" ? 1 : 0, commandOrder(message, env), commandOrder(message, env)).run();
   }
   const { notify } = mode ? await refreshSettings(env) : await loadSettings(env);
   const language = env.BOT_LANGUAGE;
   await telegram(env, "sendMessage", {
-    chat_id: message.chat.id,
+    ...replyTarget(message),
     text: t(language, notify ? "blockNoticeOn" : "blockNoticeOff") + "\n\n"
       + t(language, env.ADMIN_GROUP_ID ? "blockNoticeTopic" : "blockNoticeDirect") + "\n"
       + t(language, "blockNoticeControls")
@@ -735,28 +910,145 @@ async function processBlockNoticeCommand(message, env) {
 
 async function processBlockReplyCommand(message, env) {
   const language = env.BOT_LANGUAGE;
-  const value = /^\/blockreply(?:@[A-Za-z0-9_]+)?\s+([\s\S]+)$/i.exec(message.text.trim())?.[1].trim();
+  // "/blockreply text" keeps setting the auto-block reply; "/blockreply manual text" sets the /block one.
+  const match = /^\/blockreply(?:@[A-Za-z0-9_]+)?\s+(?:(manual)(?:\s+([\s\S]+))?|([\s\S]+))$/i.exec(message.text.trim());
+  const manual = Boolean(match?.[1]);
+  const value = (manual ? match?.[2] : match?.[3])?.trim();
   let limited = false;
   if (value) {
     const reply = /^off$/i.test(value) ? null : value;
     if (reply && Array.from(reply).length > MAX_BLOCK_REPLY_LENGTH) limited = true;
     else {
+      const [column, orderColumn] = manual
+        ? ["manual_block_reply", "manual_block_reply_message_id"] : ["keyword_reply", "keyword_reply_message_id"];
       // Older or retried commands never overwrite a newer setting.
+      const order = commandOrder(message, env);
       await env.BOT_DB.prepare(`
-        UPDATE bot_settings SET keyword_reply = ?, keyword_reply_message_id = ?
-        WHERE id = 1 AND keyword_reply_message_id < ?
-      `).bind(reply, message.message_id, message.message_id).run();
+        UPDATE bot_settings SET ${column} = ?, ${orderColumn} = ?
+        WHERE id = 1 AND ${orderColumn} < ?
+      `).bind(reply, order, order).run();
     }
   }
-  const { reply } = value && !limited ? await refreshSettings(env) : await loadSettings(env);
+  const { reply, manualReply } = value && !limited ? await refreshSettings(env) : await loadSettings(env);
   await telegram(env, "sendMessage", {
-    chat_id: message.chat.id,
+    ...replyTarget(message),
     text: [
       limited ? t(language, "blockReplyLimit").replace("{max}", MAX_BLOCK_REPLY_LENGTH) : null,
       reply ? `${t(language, "blockReplyCurrent")}\n${reply}` : t(language, "blockReplyEmpty"),
       "",
+      manualReply ? `${t(language, "manualReplyCurrent")}\n${manualReply}` : t(language, "manualReplyEmpty"),
+      "",
       t(language, "blockReplyControls")
     ].filter((line) => line !== null).join("\n")
+  });
+}
+
+async function processPatternCommand(message, env) {
+  const language = env.BOT_LANGUAGE;
+  const match = /^\/regex(?:@[A-Za-z0-9_]+)?\s+(?:(add|del)\s+(.+)|(clear))$/is.exec(message.text.trim());
+  const action = match ? (match[1] || match[3]).toLowerCase() : null;
+  const value = match?.[2]?.trim();
+  let outcome;
+  if (action) {
+    outcome = await updateListSetting(env, "patterns", commandOrder(message, env), (current) => {
+      if (action === "clear") return { list: [] };
+      if (action === "del") {
+        const index = /^\d+$/.test(value) ? Number(value) - 1 : current.indexOf(value);
+        return { list: current.filter((_, position) => position !== index) };
+      }
+      if (Array.from(value).length > MAX_PATTERN_LENGTH || !compilePattern(value)) return { error: "patternInvalid" };
+      if (current.includes(value)) return { list: current };
+      return current.length >= MAX_PATTERNS ? { error: "patternLimit" } : { list: [...current, value] };
+    });
+  } else {
+    outcome = { list: (await loadSettings(env)).patterns };
+  }
+  const summary = outcome.error
+    ? t(language, outcome.error).replace("{max}", MAX_PATTERNS).replace("{length}", MAX_PATTERN_LENGTH)
+    : outcome.list.length
+      ? [t(language, "patternList").replace("{count}", outcome.list.length),
+        ...outcome.list.map((pattern, index) => `${index + 1}. ${pattern}`)].join("\n")
+      : t(language, "patternEmpty");
+  await telegram(env, "sendMessage", { ...replyTarget(message), text: `${summary}\n\n${t(language, "patternControls")}` });
+}
+
+async function processBlockTypesCommand(message, env) {
+  const language = env.BOT_LANGUAGE;
+  const match = /^\/blocktypes(?:@[A-Za-z0-9_]+)?\s+(on|off)\s+(.+)$/i.exec(message.text.trim());
+  let types;
+  if (match) {
+    const mode = match[1].toLowerCase();
+    const items = match[2].split(/[,，\s]+/).map((item) => item.trim().toLowerCase()).filter(Boolean);
+    const chosen = items.includes("all") ? BLOCK_TYPES : BLOCK_TYPES.filter((type) => items.includes(type));
+    types = (await updateListSetting(env, "types", commandOrder(message, env), (current) => ({
+      list: BLOCK_TYPES.filter((type) => mode === "on" ? current.includes(type) || chosen.includes(type)
+        : current.includes(type) && !chosen.includes(type))
+    }))).list;
+  } else {
+    types = (await loadSettings(env)).types;
+  }
+  await telegram(env, "sendMessage", {
+    ...replyTarget(message),
+    text: [
+      t(language, "typesTitle"),
+      ...BLOCK_TYPES.map((type) => `${types.includes(type) ? "✅" : "⬜"} ${type} — ${t(language, `type_${type}`)}`),
+      "",
+      t(language, "typesControls")
+    ].join("\n")
+  });
+}
+
+function aiStatusText(settings, env, language) {
+  if (typeof env.AI?.run !== "function") return t(language, "aiUnbound");
+  return settings.ai
+    ? t(language, "aiOn").replace("{threshold}", settings.aiThreshold)
+    : t(language, "aiOff");
+}
+
+async function processAiCommand(message, env) {
+  const language = env.BOT_LANGUAGE;
+  const match = /^\/ai(?:@[A-Za-z0-9_]+)?\s+(?:(on|off)|threshold\s+(\d{1,3}))\s*$/i.exec(message.text.trim());
+  let invalid = false;
+  if (match) {
+    const threshold = match[2] ? Number(match[2]) : null;
+    if (threshold !== null && (threshold < 50 || threshold > 99)) invalid = true;
+    else {
+      const order = commandOrder(message, env);
+      const [assignment, value] = threshold === null
+        ? ["ai_filter = ?", match[1].toLowerCase() === "on" ? 1 : 0] : ["ai_threshold = ?", threshold];
+      await env.BOT_DB.prepare(`
+        UPDATE bot_settings SET ${assignment}, ai_message_id = ? WHERE id = 1 AND ai_message_id < ?
+      `).bind(value, order, order).run();
+    }
+  }
+  const settings = match && !invalid ? await refreshSettings(env) : await loadSettings(env);
+  await telegram(env, "sendMessage", {
+    ...replyTarget(message),
+    text: [
+      invalid ? t(language, "aiThresholdInvalid") : null,
+      `${t(language, "filterAi")}${t(language, "fieldSeparator")}${aiStatusText(settings, env, language)}`,
+      "",
+      t(language, "aiControls").replace("{model}", AI_MODEL)
+    ].filter((line) => line !== null).join("\n")
+  });
+}
+
+async function sendFilterOverview(message, env) {
+  const language = env.BOT_LANGUAGE;
+  const settings = await loadSettings(env);
+  const typeNames = settings.types.map((type) => t(language, `type_${type}`)).join("、");
+  const lines = [
+    [t(language, "filterKeywords"), t(language, "filterCount").replace("{count}", settings.list.length), "/keywords"],
+    [t(language, "filterPatterns"), t(language, "filterCount").replace("{count}", settings.patterns.length), "/regex"],
+    [t(language, "filterTypes"), typeNames || t(language, "filterNone"), "/blocktypes"],
+    [t(language, "filterAi"), aiStatusText(settings, env, language), "/ai"],
+    [t(language, "filterNotice"), t(language, settings.notify ? "filterOn" : "filterOff"), "/blocknotice"],
+    [t(language, "filterReply"), t(language, settings.reply ? "filterSet" : "filterUnset"), "/blockreply"],
+    [t(language, "filterManualReply"), t(language, settings.manualReply ? "filterSet" : "filterUnset"), "/blockreply manual"]
+  ].map(([label, value, command]) => `${label}${t(language, "fieldSeparator")}${value} · ${command}`);
+  await telegram(env, "sendMessage", {
+    ...replyTarget(message),
+    text: [t(language, "filterTitle"), "", ...lines, "", t(language, "filterFooter")].join("\n")
   });
 }
 
@@ -775,7 +1067,7 @@ async function sendBlockedList(message, env) {
       escapeHtml(formatDateTime(row.updated_at, env).slice(0, 16))].filter(Boolean).join(" · ");
   });
   await telegram(env, "sendMessage", {
-    chat_id: message.chat.id,
+    ...replyTarget(message),
     parse_mode: "HTML",
     text: rows.length
       ? [`${t(language, "blockedList")}${separator}${total?.total || rows.length}`
@@ -901,15 +1193,14 @@ function buildDirectUserStatus(user, language) {
 async function processAdminTopicMessage(message, env) {
   if (String(message.from?.id) !== String(env.ADMIN_USER_ID)) return;
   const command = parseCommand(message.text);
-  if (command === "status") return sendAdminStatus(env.ADMIN_GROUP_ID, message.message_thread_id, env);
+  if (command === "status") {
+    return sendAdminStatus(env.ADMIN_GROUP_ID, replyTarget(message).message_thread_id, env);
+  }
   if (command === "help") {
-    await telegram(env, "sendMessage", {
-      chat_id: env.ADMIN_GROUP_ID,
-      message_thread_id: message.message_thread_id,
-      text: t(env.BOT_LANGUAGE, "adminHelpTopic")
-    });
+    await telegram(env, "sendMessage", { ...replyTarget(message), text: t(env.BOT_LANGUAGE, "adminHelpTopic") });
     return;
   }
+  if (await processAdminSettingsCommand(command, message, env)) return;
 
   if (!message.message_thread_id || message.is_topic_message === false) {
     return sendAdminReplyHint(message, env, "topicRequired");
@@ -980,11 +1271,28 @@ async function handleAdminCommand(command, message, user, env) {
   if (command === "block" || command === "unblock") {
     const blocked = command === "block" ? 1 : 0;
     // An unblock also exempts the user from keywords.
-    await env.BOT_DB.prepare(`
+    const result = await env.BOT_DB.prepare(`
       UPDATE users SET blocked = ?, blocked_notice_at = 0,
         keyword_exempt = CASE WHEN ? = 0 THEN 1 ELSE keyword_exempt END, updated_at = ?
-      WHERE user_id = ?
-    `).bind(blocked, blocked, Math.floor(Date.now() / 1000), user.user_id).run();
+      WHERE user_id = ? AND (? = 0 OR blocked = 0)
+    `).bind(blocked, blocked, Math.floor(Date.now() / 1000), user.user_id, blocked).run();
+    const changed = Number(result.meta?.changes || 0) === 1;
+    if (blocked && changed) {
+      // Only the update that made the change replies and removes the topic, so retries act once.
+      await sendBlockReply(env, user.user_id, (await loadSettings(env)).manualReply);
+      if (await removeUserTopic(env, user.user_id).catch(() => false)) {
+        // The topic the command came from is gone, so confirm in General instead.
+        await telegram(env, "sendMessage", {
+          chat_id: env.ADMIN_GROUP_ID,
+          parse_mode: "HTML",
+          text: [t(env.BOT_LANGUAGE, "blockedTopicRemoved"), ...identityLines({
+            id: user.user_id, first_name: user.first_name, last_name: user.last_name, username: user.username
+          }, env.BOT_LANGUAGE), `${t(env.BOT_LANGUAGE, "unblockHint")}${t(env.BOT_LANGUAGE, "fieldSeparator")}`
+            + `<code>/unblock ${escapeHtml(user.user_id)}</code>`].join("\n")
+        });
+        return true;
+      }
+    }
     await telegram(env, "sendMessage", {
       ...target,
       text: t(env.BOT_LANGUAGE, blocked ? "blocked" : "unblocked")
@@ -1016,8 +1324,9 @@ async function processEditedMessage(message, env) {
     editingUser = await getUser(env.BOT_DB, String(message.from.id));
     if (editingUser?.blocked || editingUser?.erased) return;
     env = { ...env, _userLanguage: editingUser?.language || env.BOT_LANGUAGE || "zh" };
-    const keyword = editingUser?.keyword_exempt ? null : await findBlockedKeyword(message, env);
-    if (keyword) return blockByKeyword(message, keyword, env);
+    // Edits only re-run the text rules; the message kind cannot change and AI already saw the original.
+    const reason = editingUser?.keyword_exempt ? null : await findSpamReason(message, env, false);
+    if (reason) return autoBlock(message, reason, env);
   }
   const mapping = await env.BOT_DB.prepare(
     "SELECT target_chat_id, target_message_id, user_id FROM message_map WHERE source_chat_id = ? AND source_message_id = ?"
@@ -1869,7 +2178,11 @@ async function readiness(env) {
         (SELECT COUNT(*) FROM bot_settings WHERE id = 1 AND blocked_keywords IS NOT NULL
           AND keywords_message_id >= 0 AND block_notice IN (0, 1)
           AND block_notice_message_id >= 0 AND group_alert_at >= 0
-          AND keyword_reply_message_id >= 0 AND (keyword_reply IS NULL OR keyword_reply <> '')) AS keyword_settings
+          AND keyword_reply_message_id >= 0 AND (keyword_reply IS NULL OR keyword_reply <> '')
+          AND spam_patterns IS NOT NULL AND spam_patterns_message_id >= 0
+          AND blocked_types IS NOT NULL AND blocked_types_message_id >= 0
+          AND ai_filter IN (0, 1) AND ai_threshold BETWEEN 50 AND 99 AND ai_message_id >= 0
+          AND manual_block_reply_message_id >= 0) AS keyword_settings
     `).first();
     if (schema?.keyword_settings !== 1) throw new Error("關鍵字設定遺失");
     return json({ ok: true, service: "telegram-private-relay" });

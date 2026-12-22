@@ -128,11 +128,12 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 |---|---|---|
 | 使用者私訊 Bot | `/start`、`/help`、`/id` | 歡迎訊息、使用說明、自己的 User ID |
 | 管理者私訊 Bot | `/start`、`/help`、`/status` | 設定選單、查指令、查近 24 小時處理狀態與 Webhook 待處理數 |
-| 管理者私訊 Bot | `/unblock USER_ID` | 依 ID 解封，適用於自動封鎖或已無話題的使用者 |
-| 管理者私訊 Bot | `/keywords`、`/keywords add 詞1,詞2`、`/keywords del 詞1,詞2`、`/keywords clear` | 查看、加入、移除或清空關鍵字黑名單 |
-| 管理者私訊 Bot | `/blocked`、`/blocknotice`、`/blocknotice on`、`/blocknotice off` | 查看封鎖清單；查看或開關自動封鎖通知 |
-| 管理者私訊 Bot | `/blockreply`、`/blockreply 文字`、`/blockreply off` | 查看、設定或關閉自動封鎖當下給對方的回覆 |
-| 管理群組的使用者話題 | `/user`、`/block`、`/unblock`、`/close`、`/help`、`/status` | 查資料、封鎖／解封、關閉話題、查指令／狀態 |
+| 管理者私訊 Bot 或管理群組 | `/unblock USER_ID` | 依 ID 解封，適用於自動封鎖或已無話題的使用者 |
+| 管理者私訊 Bot 或管理群組 | `/keywords`、`/keywords add 詞1,詞2`、`/keywords del 詞1,詞2`、`/keywords clear` | 查看、加入、移除或清空關鍵字黑名單 |
+| 管理者私訊 Bot 或管理群組 | `/blocked`、`/blocknotice`、`/blocknotice on`、`/blocknotice off` | 查看封鎖清單；查看或開關自動封鎖通知 |
+| 管理者私訊 Bot 或管理群組 | `/filters`、`/regex`、`/blocktypes`、`/ai` | 查看所有反垃圾設定；管理正則規則、直接封鎖的訊息類型與 AI 判斷 |
+| 管理者私訊 Bot 或管理群組 | `/blockreply`、`/blockreply 文字`、`/blockreply off`、`/blockreply manual 文字`、`/blockreply manual off` | 查看、設定或關閉自動封鎖與手動封鎖當下給對方的回覆 |
+| 管理群組的使用者話題 | `/user`、`/block`、`/unblock`、`/close`、`/help`、`/status` | 查資料、封鎖（並刪除話題）／解封、關閉話題、查指令／狀態 |
 | 管理者私訊模式，管理者回覆轉來的訊息 | `/user`、`/block`、`/unblock` | 操作該訊息所屬的使用者 |
 
 管理權限只認 `ADMIN_USER_ID`。管理者私訊 `/start` 更新預設使用者選單及本人可見的管理選單，並為一般 HTTPS Webhook 補訂閱 `callback_query`；自訂憑證的 Webhook 須自行更新訂閱。選單不會在每則訊息重設。
@@ -159,7 +160,19 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 
 自動封鎖預設不回覆對方。管理者私訊 `/blockreply 文字` 可設定封鎖當下回給對方的一則訊息（可多行，最多 1000 字，例如嘲諷或說明），`/blockreply off` 改回不回覆；設定保存在 D1。
 
-升級前套用 `0008_keyword_blocklist.sql`、`0009_block_notice.sql`、`0010_group_fallback.sql` 與 `0011_keyword_exemption.sql`；`0011` 會把已被管理者回覆過的既有使用者設為免比對。原有的算術驗證與 `/captcha` 已移除，舊的 `CAPTCHA_ENABLED` 變數會被忽略；舊資料欄位保留不刪。升級時仍在答題的使用者之後直接轉送，暫存的第一則訊息不再補送。
+### 其他反垃圾規則
+
+以下規則和關鍵字一樣，只檢查管理者還沒回覆過、也沒解封過的使用者。命中時不轉送、自動封鎖，並發同樣的封鎖通知，通知會寫出觸發原因。
+
+- **直接封鎖的訊息類型**：投票／測驗（`poll`）、待辦清單（`checklist`）、帶按鈕的訊息（`buttons`，通常經由其他 Bot 發出）、聯絡人名片（`contact`），預設全部開啟。用 `/blocktypes` 查看，`/blocktypes off contact` 關閉，`/blocktypes on all` 全部開啟；可用逗號列多個。
+- **正則規則**：`/regex add 規則` 一次加一條（JavaScript 正則語法，最多 30 條、每條 200 字），`/regex del 編號或規則` 移除，`/regex clear` 清空。比對範圍和關鍵字相同，比對前已轉小寫、統一全半形並去除不可見字元，適合抓拆字或變形，例如 `加\s*[v微薇]`。規則只由管理者設定；過於複雜的正則可能拖慢處理。
+- **AI 判斷**：上述規則都沒命中時，把陌生人的文字或說明連同顯示名稱交給 [Workers AI](https://developers.cloudflare.com/workers-ai/)（`@cf/meta/llama-3.1-8b-instruct-fast`）判斷，信心度達門檻（預設 65%）就封鎖。用 `/ai on`、`/ai off` 開關，`/ai threshold 80` 調整門檻（50–99）。Wrangler 設定須綁定 `"ai": { "binding": "AI" }`（範例已包含），沒綁定時自動停用。逾時、錯誤或免費額度用完時照常轉送；編輯過的訊息不再判斷。小模型可能誤判，誤封時用 `/unblock USER_ID` 解除。訊息內容會送到 Cloudflare 的 Workers AI 處理，用量計入 Workers AI 的每日免費額度。
+
+任何封鎖（自動封鎖或話題內的 `/block`）都會刪除該使用者的話題；手動封鎖的確認改發到 General。解封後對方再傳訊息，會開新的話題。手動封鎖也可以設定給對方的回覆：`/blockreply manual 文字`，用 `/blockreply manual off` 關閉；自動封鎖的回覆仍用 `/blockreply 文字` 設定。
+
+所有設定指令（`/filters`、`/keywords`、`/regex`、`/blocktypes`、`/ai`、`/blocked`、`/blocknotice`、`/blockreply`、`/unblock USER_ID`）都能在管理者私訊，或管理群組任一處（含 General）使用，回覆會出現在下指令的位置。`/filters` 一次列出所有反垃圾設定。規則與類型檢查都在記憶體內進行，不增加 D1 用量。
+
+升級前套用 `0008_keyword_blocklist.sql`、`0009_block_notice.sql`、`0010_group_fallback.sql`、`0011_keyword_exemption.sql` 與 `0012_spam_filters.sql`；`0012` 預設開啟四種訊息類型的封鎖與 AI 判斷；`0011` 會把已被管理者回覆過的既有使用者設為免比對。原有的算術驗證與 `/captcha` 已移除，舊的 `CAPTCHA_ENABLED` 變數會被忽略；舊資料欄位保留不刪。升級時仍在答題的使用者之後直接轉送，暫存的第一則訊息不再補送。
 
 ### 資料與限制
 
@@ -318,11 +331,12 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 |---|---|---|
 | Bot との個別チャット（ユーザー） | `/start`、`/help`、`/id` | 開始時のメッセージ、使い方、自分の User ID |
 | Bot との個別チャット（管理者） | `/start`、`/help`、`/status` | メニュー設定、コマンド案内、過去24時間の処理状況と Webhook 保留件数 |
-| Bot との個別チャット（管理者） | `/unblock USER_ID` | ID による解除。自動ブロックやトピックのないユーザーにも使えます |
-| Bot との個別チャット（管理者） | `/keywords`、`/keywords add 語1,語2`、`/keywords del 語1,語2`、`/keywords clear` | キーワードのブロックリストの表示、追加、削除、全削除 |
-| Bot との個別チャット（管理者） | `/blocked`、`/blocknotice`、`/blocknotice on`、`/blocknotice off` | ブロック一覧の表示、自動ブロック通知の表示と切り替え |
-| Bot との個別チャット（管理者） | `/blockreply`、`/blockreply 文字`、`/blockreply off` | 自動ブロック時に相手へ送る返信の表示・設定・無効化 |
-| 管理グループのユーザートピック | `/user`、`/block`、`/unblock`、`/close`、`/help`、`/status` | 情報表示、ブロック／解除、トピックを閉じる、案内／状況確認 |
+| Bot との個別チャット（管理者）または管理グループ | `/unblock USER_ID` | ID による解除。自動ブロックやトピックのないユーザーにも使えます |
+| Bot との個別チャット（管理者）または管理グループ | `/keywords`、`/keywords add 語1,語2`、`/keywords del 語1,語2`、`/keywords clear` | キーワードのブロックリストの表示、追加、削除、全削除 |
+| Bot との個別チャット（管理者）または管理グループ | `/blocked`、`/blocknotice`、`/blocknotice on`、`/blocknotice off` | ブロック一覧の表示、自動ブロック通知の表示と切り替え |
+| Bot との個別チャット（管理者）または管理グループ | `/filters`、`/regex`、`/blocktypes`、`/ai` | スパム対策の設定一覧、正規表現ルール・即ブロックする種類・AI 判定の管理 |
+| Bot との個別チャット（管理者）または管理グループ | `/blockreply`、`/blockreply 文字`、`/blockreply off`、`/blockreply manual 文字`、`/blockreply manual off` | 自動ブロック時と手動ブロック時に相手へ送る返信の表示・設定・無効化 |
+| 管理グループのユーザートピック | `/user`、`/block`、`/unblock`、`/close`、`/help`、`/status` | 情報表示、ブロック（トピックも削除）／解除、トピックを閉じる、案内／状況確認 |
 | 管理者個別チャットモードで転送メッセージへの管理者の返信 | `/user`、`/block`、`/unblock` | そのメッセージのユーザーを操作 |
 
 管理権限は `ADMIN_USER_ID` だけで判定します。管理者が `/start` を個別チャットすると、既定のユーザー用メニューと本人専用の管理メニューを更新し、通常の HTTPS Webhook に `callback_query` を追加します。独自の証明書を使う Webhook は手動で更新してください。メニューはメッセージごとに設定し直しません。
@@ -349,7 +363,19 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 
 自動ブロック時は既定で相手に返信しません。管理者は個別チャットの `/blockreply 文字` で、ブロック時に一度だけ送る返信（複数行可、最大1000文字。皮肉や説明など）を設定でき、`/blockreply off` で返信しない設定に戻せます。設定は D1 に保存されます。
 
-更新前に `0008_keyword_blocklist.sql`、`0009_block_notice.sql`、`0010_group_fallback.sql`、`0011_keyword_exemption.sql` を適用してください。`0011` は管理者がすでに返信したユーザーを照合対象から外します。従来の計算確認と `/captcha` は削除し、古い `CAPTCHA_ENABLED` 変数は無視されます。古いデータ列は残します。更新時に回答待ちだったユーザーはその後そのまま転送され、一時保存された最初のメッセージは自動転送されません。
+### その他のスパム対策
+
+以下のルールもキーワードと同じく、管理者がまだ返信も解除もしていないユーザーだけを対象にします。一致すると転送せず自動でブロックし、同じブロック通知を送ります。通知にはブロックの理由が入ります。
+
+- **即ブロックするメッセージの種類**：投票／クイズ（`poll`）、チェックリスト（`checklist`）、ボタン付きメッセージ（`buttons`。多くは他の Bot 経由）、連絡先カード（`contact`）。既定ではすべて有効です。`/blocktypes` で確認し、`/blocktypes off contact` で無効、`/blocktypes on all` ですべて有効にします。カンマ区切りで複数指定できます。
+- **正規表現ルール**：`/regex add ルール` で1件ずつ追加（JavaScript の正規表現、最大30件、各200文字）、`/regex del 番号またはルール` で削除、`/regex clear` ですべて削除します。照合範囲はキーワードと同じで、小文字化・全角半角の統一・不可視文字の除去を行ってから照合するため、`加\s*[v微薇]` のような分割や言い換えの検出に向きます。ルールを設定できるのは管理者だけです。複雑すぎる正規表現は処理を遅くすることがあります。
+- **AI 判定**：上のルールに一致しなかった場合だけ、知らない相手のテキストやキャプションと表示名を [Workers AI](https://developers.cloudflare.com/workers-ai/)（`@cf/meta/llama-3.1-8b-instruct-fast`）で判定し、確信度がしきい値（既定65%）以上ならブロックします。`/ai on`、`/ai off` で切り替え、`/ai threshold 80` でしきい値（50〜99）を変更します。Wrangler の設定に `"ai": { "binding": "AI" }` が必要で（設定例に含まれています）、バインドがなければ自動で無効になります。タイムアウト、エラー、無料枠超過のときはそのまま転送し、編集後のメッセージは判定しません。小さなモデルなので誤判定があり得ます。誤ってブロックした場合は `/unblock USER_ID` で解除してください。メッセージ内容は Cloudflare の Workers AI で処理され、使用量は Workers AI の1日の無料枠に計上されます。
+
+ブロック（自動、またはトピック内の `/block`）すると、そのユーザーのトピックを削除します。手動ブロックの確認は General に送ります。解除後に相手が再度送ると新しいトピックを作ります。手動ブロック時の返信も `/blockreply manual 文字` で設定でき、`/blockreply manual off` で無効にできます。自動ブロック時の返信は引き続き `/blockreply 文字` で設定します。
+
+設定コマンド（`/filters`、`/keywords`、`/regex`、`/blocktypes`、`/ai`、`/blocked`、`/blocknotice`、`/blockreply`、`/unblock USER_ID`）は、管理者の個別チャットでも、管理グループ内のどこでも（General を含む）使え、返信はコマンドを送った場所に届きます。`/filters` でスパム対策の設定をまとめて確認できます。ルールと種類の照合はメモリ内で行い、D1 の使用量は増えません。
+
+更新前に `0008_keyword_blocklist.sql`、`0009_block_notice.sql`、`0010_group_fallback.sql`、`0011_keyword_exemption.sql`、`0012_spam_filters.sql` を適用してください。`0012` は4種類のメッセージの即ブロックと AI 判定を既定で有効にします。`0011` は管理者がすでに返信したユーザーを照合対象から外します。従来の計算確認と `/captcha` は削除し、古い `CAPTCHA_ENABLED` 変数は無視されます。古いデータ列は残します。更新時に回答待ちだったユーザーはその後そのまま転送され、一時保存された最初のメッセージは自動転送されません。
 
 ### データと制限
 
@@ -508,11 +534,12 @@ Users message the bot privately. The admin replies in the matching topic or, in 
 |---|---|---|
 | User's private chat with the bot | `/start`, `/help`, `/id` | Welcome message, instructions, own User ID |
 | Admin's private chat with the bot | `/start`, `/help`, `/status` | Set command menu, show help, see 24-hour processing and webhook pending count |
-| Admin's private chat with the bot | `/unblock USER_ID` | Unblock by ID, including auto-blocked users and users without a topic |
-| Admin's private chat with the bot | `/keywords`, `/keywords add word1,word2`, `/keywords del word1,word2`, `/keywords clear` | Show, add to, remove from, or clear the keyword blocklist |
-| Admin's private chat with the bot | `/blocked`, `/blocknotice`, `/blocknotice on`, `/blocknotice off` | Show blocked users; show or toggle auto-block notices |
-| Admin's private chat with the bot | `/blockreply`, `/blockreply text`, `/blockreply off` | Show, set, or turn off the reply sent at the moment of an auto-block |
-| User topic in the admin group | `/user`, `/block`, `/unblock`, `/close`, `/help`, `/status` | User details, block/unblock, close topic, help/status |
+| Admin's private chat or the admin group | `/unblock USER_ID` | Unblock by ID, including auto-blocked users and users without a topic |
+| Admin's private chat or the admin group | `/keywords`, `/keywords add word1,word2`, `/keywords del word1,word2`, `/keywords clear` | Show, add to, remove from, or clear the keyword blocklist |
+| Admin's private chat or the admin group | `/blocked`, `/blocknotice`, `/blocknotice on`, `/blocknotice off` | Show blocked users; show or toggle auto-block notices |
+| Admin's private chat or the admin group | `/filters`, `/regex`, `/blocktypes`, `/ai` | Show all anti-spam settings; manage regex rules, message types blocked outright, and the AI check |
+| Admin's private chat or the admin group | `/blockreply`, `/blockreply text`, `/blockreply off`, `/blockreply manual text`, `/blockreply manual off` | Show, set, or turn off the replies sent at the moment of an auto-block or a manual block |
+| User topic in the admin group | `/user`, `/block`, `/unblock`, `/close`, `/help`, `/status` | User details, block (and delete the topic)/unblock, close topic, help/status |
 | Admin private-chat mode: reply to a relayed message | `/user`, `/block`, `/unblock` | Act on the user belonging to that message |
 
 Only `ADMIN_USER_ID` grants admin access. The admin sends `/start` privately to refresh the default user menu and their private admin menus, and subscribe standard HTTPS webhooks to `callback_query`. Webhooks with a custom certificate need a manual subscription update. Menus are not reset on every message.
@@ -539,7 +566,19 @@ The blocklist only applies to strangers. Once the admin has replied to a user (a
 
 By default an auto-blocked user gets no reply. In a private chat the admin can set a reply sent once at the moment of the block with `/blockreply text` (multiple lines, up to 1000 characters; a taunt or an explanation, for example) and turn it off with `/blockreply off`; the setting is stored in D1.
 
-Apply `0008_keyword_blocklist.sql`, `0009_block_notice.sql`, `0010_group_fallback.sql`, and `0011_keyword_exemption.sql` before upgrading. `0011` exempts existing users the admin has already replied to. The arithmetic check and `/captcha` were removed, and an old `CAPTCHA_ENABLED` variable is ignored. Old data columns are kept. Users still answering a question when you upgrade are relayed directly afterwards; their staged first message is not replayed.
+### Other anti-spam rules
+
+Like keywords, these rules only check users the admin has not replied to or unblocked. A match is not relayed; the sender is blocked automatically and the usual block notice is sent, stating what triggered it.
+
+- **Message types blocked outright**: polls and quizzes (`poll`), checklists (`checklist`), messages with buttons (`buttons`, usually sent through another bot), and contact cards (`contact`), all on by default. View them with `/blocktypes`, turn one off with `/blocktypes off contact`, or turn all on with `/blocktypes on all`; separate several with commas.
+- **Regex rules**: `/regex add rule` adds one (JavaScript regex syntax; up to 30 rules of 200 characters), `/regex del number-or-rule` removes one, and `/regex clear` removes all. Rules check the same fields as keywords, after lowercasing, unifying full/half width, and removing invisible characters, which suits split or disguised words such as `加\s*[v微薇]`. Only the admin sets rules; an overly complex regex can slow processing.
+- **AI check**: when none of the rules above matched, a stranger's text or caption and display name go to [Workers AI](https://developers.cloudflare.com/workers-ai/) (`@cf/meta/llama-3.1-8b-instruct-fast`), and the sender is blocked when the confidence reaches the threshold (65% by default). Use `/ai on` or `/ai off` to toggle it and `/ai threshold 80` to change the threshold (50–99). The Wrangler config needs `"ai": { "binding": "AI" }` (included in the example); without the binding the check is off. Timeouts, errors, or an exhausted free quota relay the message as usual, and edited messages are not checked again. A small model can be wrong; undo a false positive with `/unblock USER_ID`. Message content is processed by Cloudflare Workers AI, and usage counts toward its daily free allocation.
+
+Any block (automatic, or `/block` in a topic) deletes the user's topic; a manual block is confirmed in General instead. If the user writes again after an unblock, a new topic is opened. Manual blocks can also send the user a reply: set it with `/blockreply manual text` and turn it off with `/blockreply manual off`. The auto-block reply is still set with `/blockreply text`.
+
+All settings commands (`/filters`, `/keywords`, `/regex`, `/blocktypes`, `/ai`, `/blocked`, `/blocknotice`, `/blockreply`, `/unblock USER_ID`) work in the admin's private chat and anywhere in the admin group, including General, and reply where the command was sent. `/filters` lists all anti-spam settings at once. Rule and type checks run in memory and add no D1 usage.
+
+Apply `0008_keyword_blocklist.sql`, `0009_block_notice.sql`, `0010_group_fallback.sql`, `0011_keyword_exemption.sql`, and `0012_spam_filters.sql` before upgrading. `0012` turns on blocking of the four message types and the AI check by default. `0011` exempts existing users the admin has already replied to. The arithmetic check and `/captcha` were removed, and an old `CAPTCHA_ENABLED` variable is ignored. Old data columns are kept. Users still answering a question when you upgrade are relayed directly afterwards; their staged first message is not replayed.
 
 ### Data and limits
 
