@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import worker, { configurationIssue, formatDateTime, matchesKeyword, normalizeKeyword, processUpdate } from "../src/index.js";
+import worker, { commandOrder, configurationIssue, formatDateTime, matchesKeyword, normalizeKeyword, processUpdate } from "../src/index.js";
 import { t } from "../src/i18n.js";
 
 class BoundStatement {
@@ -746,7 +746,7 @@ test("管理者 /start 更新使用者選單，管理指令仍只對本人可見
   assert.deepEqual(menus[0].payload.commands.map((item) => item.command), ["start", "help", "status", "filters", "keywords", "regex", "blocktypes", "ai", "blocked", "blocknotice", "blockreply", "unblock"]);
   assert.deepEqual(menus[1].payload.scope, { type: "chat_member", chat_id: "-1001", user_id: 1 });
   assert.deepEqual(menus[1].payload.commands.map((item) => item.command),
-    ["help", "status", "user", "block", "unblock", "close", "filters", "keywords", "regex", "blocktypes", "ai", "blocked", "blocknotice", "blockreply"]);
+    ["start", "help", "status", "filters", "keywords", "regex", "blocktypes", "ai", "blocked", "blocknotice", "blockreply", "unblock", "user", "block", "close"]);
   assert.deepEqual(menus[2].payload.scope, { type: "all_private_chats" });
   assert.deepEqual(menus[2].payload.commands.map((item) => item.command), ["start"]);
   calls.length = 0;
@@ -755,7 +755,7 @@ test("管理者 /start 更新使用者選單，管理指令仍只對本人可見
     from: { id: 1, is_bot: false }, text: "/start"
   } }, { BOT_TOKEN: "test-token", ADMIN_USER_ID: "1", BOT_DB: db });
   assert.deepEqual(calls.find((call) => call.method === "setMyCommands").payload.commands
-    .map((item) => item.command), ["start", "help", "status", "filters", "keywords", "regex", "blocktypes", "ai", "blocked", "blocknotice", "blockreply", "user", "block", "unblock"]);
+    .map((item) => item.command), ["start", "help", "status", "filters", "keywords", "regex", "blocktypes", "ai", "blocked", "blocknotice", "blockreply", "unblock", "user", "block"]);
 }));
 
 test("管理者 /status 顯示近 24 小時更新與 Webhook 待處理數", () => withDatabaseMock(async (db) => {
@@ -2232,4 +2232,85 @@ test("/filters 在 General 顯示所有反垃圾設定；/help 與 /blocked 也�
   assert.equal(calls.at(-1).payload.text, t("zh", "adminHelpTopic"));
   await processUpdate({ message: groupMessage(13, "/blocked") }, env);
   assert.equal(calls.at(-1).payload.text, t("zh", "blockedListEmpty"));
+}));
+
+test("封鎖原因存入 D1 並列在 /blocked；解封後清除，舊封鎖沒有原因也能列出", () => withDatabaseMock(async (db) => {
+  seedAuditUser(db);
+  const env = { ...auditEnv(db), MESSAGE_INTERVAL_SECONDS: "0",
+    AI: { run: async () => ({ response: '{"is_spam": true, "confidence": 0.9}' }) } }, calls = [];
+  globalThis.fetch = recordCalls(calls);
+  const listed = async (id) => {
+    await processUpdate({ message: adminMessage(id, "/blocked") }, env);
+    return calls.at(-1).payload.text;
+  };
+  await processUpdate({ message: adminMessage(10, "/keywords add 博彩<b>") }, env);
+  await processUpdate({ message: userMessage(20, { text: "推博彩<b>" }) }, env);
+  assert.ok((await listed(11)).includes(`${t("zh", "matchedKeyword")}：<code>博彩&lt;b&gt;</code>`));
+  await processUpdate({ message: adminMessage(12, "/unblock 2") }, env);
+  assert.equal((await db.prepare("SELECT blocked_keyword FROM users WHERE user_id = '2'").first()).blocked_keyword, null);
+
+  await processUpdate({ message: userMessage(30, { chat: { id: 5, type: "private" }, from: { id: 5, is_bot: false, first_name: "AI" }, text: "你好" }) }, env);
+  assert.ok((await listed(13)).includes(`${t("zh", "matchedAi")}：90%`));
+
+  db.database.exec("INSERT INTO users(user_id,first_name,topic_id,topic_card_message_id,created_at,updated_at) VALUES ('6','手動',96,0,1,1)");
+  await processUpdate({ message: adminTopicMessage(31, "/block", 96) }, env);
+  db.database.exec("INSERT INTO users(user_id,first_name,blocked,created_at,updated_at) VALUES ('7','舊封鎖',1,1,1)");
+  const text = await listed(14);
+  assert.ok(text.split("\n").find((line) => line.includes("<code>6</code>")).endsWith(t("zh", "blockedManually")));
+  assert.ok(text.split("\n").some((line) => line.includes("<code>7</code>") && line.includes("舊封鎖")));
+}));
+
+test("設定指令依送出時間排序：update_id 變小仍生效，較舊的重送不覆蓋", () => withDatabaseMock(async (db) => {
+  globalThis.fetch = recordCalls([]);
+  const env = auditEnv(db), send = (updateId, date, text) =>
+    worker.fetch(auditRequest(updateId, adminMessage(updateId, text, { date })), env);
+  await send(918184289, 1_797_900_000, "/ai threshold 70");
+  await send(1234, 1_798_600_000, "/ai threshold 80");
+  await send(918184290, 1_797_900_001, "/ai threshold 90");
+  assert.equal((await db.prepare("SELECT ai_threshold FROM bot_settings").first()).ai_threshold, 80);
+  // Values stored by v1.7.0 were bare update_ids and must stay older than any new command.
+  assert.ok(commandOrder({ date: 1_797_900_000 }, {_updateLease: { id: 1 } }) > 999_999_999_999);
+}));
+
+test("已封鎖者殘留的話題可再下 /block 刪除，且不重複發送手動封鎖回覆", () => withDatabaseMock(async (db) => {
+  const env = auditEnv(db), calls = [];
+  globalThis.fetch = recordCalls(calls);
+  await processUpdate({ message: adminMessage(10, "/blockreply manual 滾") }, env);
+  db.database.exec("INSERT INTO users(user_id,first_name,topic_id,topic_card_message_id,blocked,created_at,updated_at) VALUES ('3','舊',90,0,1,1,1)");
+  calls.length = 0;
+  await processUpdate({ message: adminTopicMessage(31, "/block", 90) }, env);
+  assert.deepEqual(calls.map((call) => [call.method, call.payload.chat_id]), [["deleteForumTopic", "-1001"], ["sendMessage", "-1001"]]);
+  assert.equal((await db.prepare("SELECT topic_id FROM users WHERE user_id = '3'").first()).topic_id, null);
+}));
+
+test("正則不跨欄位比對；滿載清單分段送出且不超過單則上限", () => withDatabaseMock(async (db) => {
+  const env = { ...auditEnv(db), MESSAGE_INTERVAL_SECONDS: "0" }, calls = [];
+  globalThis.fetch = recordCalls(calls);
+  await processUpdate({ message: adminMessage(10, "/regex add 加\\s*[v微薇]") }, env);
+  await processUpdate({ message: adminMessage(11, "/keywords add free money") }, env);
+  await processUpdate({ message: userMessage(20, { from: { id: 2, is_bot: false, first_name: "Vivian" }, text: "不用再加" }) }, env);
+  assert.notEqual(await isBlocked(db), 1);
+  await processUpdate({ message: userMessage(21, { from: { id: 2, is_bot: false, first_name: "Free", last_name: "Money" }, text: "hi" }) }, env);
+  assert.equal(await isBlocked(db), 1);
+  const patterns = Array.from({ length: 30 }, (_, index) => `${index}`.padEnd(200, "x"));
+  await db.prepare("UPDATE bot_settings SET spam_patterns = ?").bind(JSON.stringify(patterns)).run();
+  calls.length = 0;
+  await processUpdate({ message: adminMessage(12, "/regex del 99") }, env);
+  assert.ok(calls.length > 1);
+  assert.ok(calls.every((call) => call.payload.text.length <= 4096));
+  const text = calls.map((call) => call.payload.text).join("\n");
+  assert.ok(patterns.every((pattern, index) => text.includes(`${index + 1}. ${pattern}`)));
+  assert.ok(text.endsWith(t("zh", "patternControls")));
+}));
+
+test("群組內 /start 更新選單並在原處回覆", () => withDatabaseMock(async (db) => {
+  const env = auditEnv(db), calls = [];
+  globalThis.fetch = recordCalls(calls);
+  await processUpdate({ message: groupMessage(10, "/start") }, env);
+  const [privateMenu, groupMenu] = calls.filter((call) => call.method === "setMyCommands")
+    .map((call) => call.payload.commands);
+  assert.deepEqual(groupMenu.slice(0, privateMenu.length), privateMenu);
+  assert.deepEqual(groupMenu.slice(privateMenu.length).map((item) => item.command), ["user", "block", "close"]);
+  assert.equal(calls.at(-1).payload.chat_id, -1001);
+  assert.equal(calls.at(-1).payload.text, t("zh", "adminReadyTopic"));
 }));

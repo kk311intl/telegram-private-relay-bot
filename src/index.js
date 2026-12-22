@@ -3,6 +3,7 @@ import { t } from "./i18n.js";
 const TELEGRAM_API = "https://api.telegram.org";
 const MAX_BODY_BYTES = 1_048_576;
 const MAX_TOPIC_LENGTH = 128;
+const MAX_MESSAGE_LENGTH = 4096;
 const UPDATE_LEASE_SECONDS = 60;
 const MAX_UPDATE_ATTEMPTS = 5;
 const TOPIC_LEASE_SECONDS = 30;
@@ -225,7 +226,7 @@ async function processAdminSettingsCommand(command, message, env) {
     if (!targetId) return false;
     // An unblock is the admin's judgment that the user is legitimate, so filters stop applying to them.
     const result = await env.BOT_DB.prepare(`
-      UPDATE users SET blocked = 0, blocked_notice_at = 0, keyword_exempt = 1, updated_at = ?
+      UPDATE users SET blocked = 0, blocked_notice_at = 0, blocked_keyword = NULL, keyword_exempt = 1, updated_at = ?
       WHERE user_id = ? AND blocked = 1
     `).bind(Math.floor(Date.now() / 1000), targetId).run();
     await telegram(env, "sendMessage", {
@@ -243,28 +244,39 @@ function replyTarget(message) {
     : { chat_id: message.chat.id, message_thread_id: message.message_thread_id };
 }
 
-// update_id grows across every chat, unlike message_id, so it orders commands from private chat and group alike.
-function commandOrder(message, env) {
-  return env._updateLease?.id ?? message.message_id;
+// Orders commands from private chat and group alike. message_id counts per chat, and Telegram picks a random
+// update_id after a quiet week, so the send time leads and update_id only separates commands in the same second.
+export function commandOrder(message, env) {
+  const id = env._updateLease?.id ?? message.message_id;
+  return Number.isSafeInteger(message.date) ? message.date * 1000 + id % 1000 : id;
+}
+
+// Splits long lists between lines so each part fits one Telegram message.
+async function sendLines(env, message, lines, options = {}) {
+  const parts = [];
+  for (const line of lines) {
+    if (parts.length && parts.at(-1).length + 1 + line.length <= MAX_MESSAGE_LENGTH) parts[parts.length - 1] += `\n${line}`;
+    else parts.push(line);
+  }
+  for (const text of parts) {
+    if (text.trim()) await telegram(env, "sendMessage", { ...replyTarget(message), ...options, text });
+  }
 }
 
 async function configureAdminMenu(env) {
   const language = env.BOT_LANGUAGE;
-  const commands = (names, prefix = "command_") => names.map((command) => ({
-    command,
-    description: t(language, `${prefix}${command}`)
-  }));
+  const commands = (names) => names.map((command) => ({ command, description: t(language, `command_${command}`) }));
+  // Both menus list the same commands in the same order; the ones that need a user come last.
+  const shared = ["start", "help", "status", ...SETTINGS_COMMANDS, "unblock"];
   try {
     await telegram(env, "setMyCommands", {
       scope: { type: "chat", chat_id: env.ADMIN_USER_ID },
-      commands: commands(env.ADMIN_GROUP_ID
-        ? ["start", "help", "status", ...SETTINGS_COMMANDS, "unblock"]
-        : ["start", "help", "status", ...SETTINGS_COMMANDS, "user", "block", "unblock"])
+      commands: commands(env.ADMIN_GROUP_ID ? shared : [...shared, "user", "block"])
     });
     if (env.ADMIN_GROUP_ID) {
       await telegram(env, "setMyCommands", {
         scope: { type: "chat_member", chat_id: env.ADMIN_GROUP_ID, user_id: Number(env.ADMIN_USER_ID) },
-        commands: commands(["help", "status", "user", "block", "unblock", "close", ...SETTINGS_COMMANDS])
+        commands: commands([...shared, "user", "block", "close"])
       });
     }
     await telegram(env, "setMyCommands", {
@@ -650,11 +662,13 @@ function keywordSources(message) {
     message.text, message.caption,
     ...entities.map((entity) => entity?.type === "text_link" ? entity.url : null),
     ...buttons.flatMap((button) => [button?.text, button?.url]),
-    message.from?.first_name, message.from?.last_name, message.from?.username,
-    origin.sender_user?.first_name, origin.sender_user?.last_name, origin.sender_user?.username,
+    fullName(message.from), message.from?.username,
+    fullName(origin.sender_user), origin.sender_user?.username,
     origin.sender_user_name, origin.chat?.title, origin.chat?.username, origin.author_signature
-  ].filter((value) => typeof value === "string" && value);
+  ].filter((value) => typeof value === "string").map(normalizeKeyword).filter(Boolean);
 }
+
+const fullName = (user) => [user?.first_name, user?.last_name].filter(Boolean).join(" ");
 
 export function messageBlockType(message) {
   if (message.poll) return "poll";
@@ -669,13 +683,12 @@ async function findSpamReason(message, env, allowAi) {
   const settings = await loadSettings(env);
   const type = allowAi ? messageBlockType(message) : null;
   if (type && settings.types.includes(type)) return { kind: "type", detail: type };
-  const haystack = normalizeKeyword(keywordSources(message).join("\n"));
-  if (haystack) {
-    const index = settings.normalized.findIndex((keyword) => matchesKeyword(haystack, keyword));
-    if (index >= 0) return { kind: "keyword", detail: settings.list[index] };
-    const pattern = settings.compiled.findIndex((regex) => regex.test(haystack));
-    if (pattern >= 0) return { kind: "pattern", detail: settings.patterns[pattern] };
-  }
+  // Each field is checked on its own, so a rule never matches across the text and, say, the sender's name.
+  const sources = keywordSources(message);
+  const index = settings.normalized.findIndex((keyword) => sources.some((source) => matchesKeyword(source, keyword)));
+  if (index >= 0) return { kind: "keyword", detail: settings.list[index] };
+  const pattern = settings.compiled.findIndex((regex) => sources.some((source) => regex.test(source)));
+  if (pattern >= 0) return { kind: "pattern", detail: settings.patterns[pattern] };
   if (!allowAi || !settings.ai || typeof env.AI?.run !== "function") return null;
   const score = await aiSpamScore(message, env);
   return score !== null && score >= settings.aiThreshold / 100 ? { kind: "ai", detail: score } : null;
@@ -701,7 +714,7 @@ export function parseAiVerdict(result) {
 async function aiSpamScore(message, env) {
   const text = [message.text, message.caption].filter((value) => typeof value === "string").join("\n").trim();
   if (!text) return null;
-  const name = [message.from?.first_name, message.from?.last_name].filter(Boolean).join(" ");
+  const name = fullName(message.from);
   let timer;
   try {
     const result = await Promise.race([
@@ -724,8 +737,19 @@ async function aiSpamScore(message, env) {
   }
 }
 
+// users.blocked_keyword (from migration 0011) holds the block reason as JSON; older blocks have none.
+function readBlockReason(value) {
+  try {
+    const reason = JSON.parse(value);
+    if (reason?.kind === "manual" || (reason?.kind === "ai" && Number.isFinite(reason.detail))
+      || (["type", "keyword", "pattern"].includes(reason?.kind) && typeof reason.detail === "string")) return reason;
+  } catch {}
+  return null;
+}
+
 function blockReasonLine(reason, language) {
   const separator = t(language, "fieldSeparator");
+  if (reason.kind === "manual") return t(language, "blockedManually");
   if (reason.kind === "type") return `${t(language, "matchedType")}${separator}${t(language, `type_${reason.detail}`)}`;
   if (reason.kind === "ai") {
     return `${t(language, "matchedAi")}${separator}${Math.round(reason.detail * 100)}%`;
@@ -762,12 +786,14 @@ async function autoBlock(message, reason, env) {
   const now = Math.floor(Date.now() / 1000), from = message.from;
   // The notice timestamp keeps the first follow-up hour silent; later messages get the usual blocked notice.
   const result = await env.BOT_DB.prepare(`
-    INSERT INTO users(user_id, username, first_name, last_name, created_at, updated_at, blocked, blocked_notice_at)
-    VALUES (?, ?, ?, ?, ?, ?, 1, ?)
+    INSERT INTO users(user_id, username, first_name, last_name, created_at, updated_at, blocked, blocked_notice_at,
+      blocked_keyword)
+    VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)
     ON CONFLICT(user_id) DO UPDATE SET blocked = 1, blocked_notice_at = excluded.blocked_notice_at,
-      updated_at = excluded.updated_at
+      blocked_keyword = excluded.blocked_keyword, updated_at = excluded.updated_at
     WHERE users.blocked = 0
-  `).bind(String(from.id), from.username || null, from.first_name || "", from.last_name || "", now, now, now).run();
+  `).bind(String(from.id), from.username || null, from.first_name || "", from.last_name || "", now, now, now,
+    JSON.stringify(reason)).run();
   // Only the update that actually blocked the sender reports it, so retries and floods notify once.
   if (Number(result.meta?.changes || 0) !== 1) return;
   // Best effort from here: the block is stored, and a retry must not block, reply or notify twice.
@@ -962,12 +988,12 @@ async function processPatternCommand(message, env) {
     outcome = { list: (await loadSettings(env)).patterns };
   }
   const summary = outcome.error
-    ? t(language, outcome.error).replace("{max}", MAX_PATTERNS).replace("{length}", MAX_PATTERN_LENGTH)
+    ? [t(language, outcome.error).replace("{max}", MAX_PATTERNS).replace("{length}", MAX_PATTERN_LENGTH)]
     : outcome.list.length
       ? [t(language, "patternList").replace("{count}", outcome.list.length),
-        ...outcome.list.map((pattern, index) => `${index + 1}. ${pattern}`)].join("\n")
-      : t(language, "patternEmpty");
-  await telegram(env, "sendMessage", { ...replyTarget(message), text: `${summary}\n\n${t(language, "patternControls")}` });
+        ...outcome.list.map((pattern, index) => `${index + 1}. ${pattern}`)]
+      : [t(language, "patternEmpty")];
+  await sendLines(env, message, [...summary, "", t(language, "patternControls")]);
 }
 
 async function processBlockTypesCommand(message, env) {
@@ -1055,24 +1081,23 @@ async function sendBlockedList(message, env) {
   const separator = t(language, "fieldSeparator");
   const total = await env.BOT_DB.prepare("SELECT COUNT(*) AS total FROM users WHERE blocked = 1").first();
   const rows = (await env.BOT_DB.prepare(`
-    SELECT user_id, username, first_name, last_name, updated_at FROM users
+    SELECT user_id, username, first_name, last_name, updated_at, blocked_keyword FROM users
     WHERE blocked = 1 ORDER BY updated_at DESC LIMIT ?
   `).bind(BLOCKED_LIST_LIMIT).all()).results || [];
   const lines = rows.map((row) => {
     const name = truncate(safeIdentityText([row.first_name, row.last_name].filter(Boolean).join(" ")), 32);
+    const reason = readBlockReason(row.blocked_keyword);
+    if (typeof reason?.detail === "string") reason.detail = truncate(reason.detail, 40);
     return [`<code>${escapeHtml(row.user_id)}</code>`, escapeHtml(name) || t(language, "notProvided"),
       row.username ? `@${escapeHtml(safeIdentityText(row.username))}` : null,
-      escapeHtml(formatDateTime(row.updated_at, env).slice(0, 16))].filter(Boolean).join(" · ");
+      escapeHtml(formatDateTime(row.updated_at, env).slice(0, 16)),
+      reason ? blockReasonLine(reason, language) : null].filter(Boolean).join(" · ");
   });
-  await telegram(env, "sendMessage", {
-    ...replyTarget(message),
-    parse_mode: "HTML",
-    text: rows.length
-      ? [`${t(language, "blockedList")}${separator}${total?.total || rows.length}`
-        + (Number(total?.total) > rows.length ? t(language, "blockedListLatest").replace("{count}", rows.length) : ""),
-        "", ...lines, "", t(language, "blockedListHint")].join("\n")
-      : t(language, "blockedListEmpty")
-  });
+  await sendLines(env, message, rows.length
+    ? [`${t(language, "blockedList")}${separator}${total?.total || rows.length}`
+      + (Number(total?.total) > rows.length ? t(language, "blockedListLatest").replace("{count}", rows.length) : ""),
+      "", ...lines, "", t(language, "blockedListHint")]
+    : [t(language, "blockedListEmpty")], { parse_mode: "HTML" });
 }
 
 export async function relayUserMessageToAdmin(message, user, env, now) {
@@ -1194,8 +1219,12 @@ async function processAdminTopicMessage(message, env) {
   if (command === "status") {
     return sendAdminStatus(env.ADMIN_GROUP_ID, replyTarget(message).message_thread_id, env);
   }
-  if (command === "help") {
-    await telegram(env, "sendMessage", { ...replyTarget(message), text: t(env.BOT_LANGUAGE, "adminHelpTopic") });
+  if (command === "start" || command === "help") {
+    if (command === "start") await configureAdminMenu(env);
+    await telegram(env, "sendMessage", {
+      ...replyTarget(message),
+      text: t(env.BOT_LANGUAGE, command === "start" ? "adminReadyTopic" : "adminHelpTopic")
+    });
     return;
   }
   if (await processAdminSettingsCommand(command, message, env)) return;
@@ -1270,14 +1299,16 @@ async function handleAdminCommand(command, message, user, env) {
     const blocked = command === "block" ? 1 : 0;
     // An unblock also exempts the user from the spam filters.
     const result = await env.BOT_DB.prepare(`
-      UPDATE users SET blocked = ?, blocked_notice_at = 0,
+      UPDATE users SET blocked = ?, blocked_notice_at = 0, blocked_keyword = ?,
         keyword_exempt = CASE WHEN ? = 0 THEN 1 ELSE keyword_exempt END, updated_at = ?
       WHERE user_id = ? AND (? = 0 OR blocked = 0)
-    `).bind(blocked, blocked, Math.floor(Date.now() / 1000), user.user_id, blocked).run();
+    `).bind(blocked, blocked ? JSON.stringify({ kind: "manual" }) : null, blocked,
+      Math.floor(Date.now() / 1000), user.user_id, blocked).run();
     const changed = Number(result.meta?.changes || 0) === 1;
-    if (blocked && changed) {
-      // Only the update that made the change replies and removes the topic, so retries act once.
-      await sendBlockReply(env, user.user_id, (await loadSettings(env)).manualReply);
+    if (blocked) {
+      // Only the update that made the change replies, so retries reply once.
+      if (changed) await sendBlockReply(env, user.user_id, (await loadSettings(env)).manualReply);
+      // Repeating /block also removes a topic left from an older block or a failed deletion.
       if (await removeUserTopic(env, user.user_id).catch(() => false)) {
         // The topic the command came from is gone, so confirm in General instead.
         await telegram(env, "sendMessage", {

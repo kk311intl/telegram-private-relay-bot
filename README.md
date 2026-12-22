@@ -127,7 +127,7 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 | 使用位置 | 指令 | 用途 |
 |---|---|---|
 | 使用者私訊 Bot | `/start`、`/help`、`/id` | 歡迎訊息、使用說明、自己的 User ID |
-| 管理者私訊 Bot | `/start`、`/help`、`/status` | 設定選單、查指令、查近 24 小時處理狀態與 Webhook 待處理數 |
+| 管理者私訊 Bot 或管理群組 | `/start`、`/help`、`/status` | 設定選單、查指令、查近 24 小時處理狀態與 Webhook 待處理數 |
 | 管理者私訊 Bot 或管理群組 | `/unblock USER_ID` | 依 ID 解封，適用於自動封鎖或已無話題的使用者 |
 | 管理者私訊 Bot 或管理群組 | `/keywords`、`/keywords add 詞1,詞2`、`/keywords del 詞1,詞2`、`/keywords clear` | 查看、加入、移除或清空關鍵字黑名單 |
 | 管理者私訊 Bot 或管理群組 | `/blocked`、`/blocknotice`、`/blocknotice on`、`/blocknotice off` | 查看封鎖清單；查看或開關自動封鎖通知 |
@@ -136,7 +136,7 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 | 管理群組的使用者話題 | `/user`、`/block`、`/unblock`、`/close`、`/help`、`/status` | 查資料、封鎖（並刪除話題）／解封、關閉話題、查指令／狀態 |
 | 管理者私訊模式，管理者回覆轉來的訊息 | `/user`、`/block`、`/unblock` | 操作該訊息所屬的使用者 |
 
-管理權限只認 `ADMIN_USER_ID`。管理者私訊 `/start` 更新預設使用者選單及本人可見的管理選單，並為一般 HTTPS Webhook 補訂閱 `callback_query`；自訂憑證的 Webhook 須自行更新訂閱。選單不會在每則訊息重設。
+管理權限只認 `ADMIN_USER_ID`。管理者在私訊或管理群組傳送 `/start`，會更新預設使用者選單及本人可見的管理選單（兩處指令與順序相同，群組最後多出只在使用者話題內有效的 `/user`、`/block`、`/close`），並為一般 HTTPS Webhook 補訂閱 `callback_query`；自訂憑證的 Webhook 須自行更新訂閱。選單不會在每則訊息重設。
 
 話題模式的群組無法使用時（Bot 被移出、被禁言或失去權限、群組關閉話題功能或已不存在），使用者訊息與相簿會改轉到管理者私訊，附上使用者資料；對方不會收到錯誤提示。管理者在私訊回覆或編輯這些轉來的訊息即可送回，並私訊收到「群組無法使用」與原因，每小時最多一則。自動封鎖通知發不到 General 時也改發私訊。群組修復後，新訊息自動回到話題，無須切換設定。單一話題被關閉或刪除仍照原方式重開或重建；Telegram 暫時錯誤交給重試，不改走私訊。
 
@@ -152,7 +152,7 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 
 管理者私訊 Bot 傳 `/keywords` 查看名單，`/keywords add 詞1,詞2` 一次加入多個（英文逗號分隔，也接受全形逗號），`/keywords del 詞1,詞2` 移除，`/keywords clear` 清空。最多 100 個、每個 30 字以內，重複的自動略過。名單保存在 D1，修改無須重新部署。
 
-每次自動封鎖會發一則通知，列出觸發的關鍵字、時間、名稱、使用者名稱、User ID 及解除指令；話題模式發到管理群組的 General，私訊模式發給管理者。同一人只在被封鎖的那一次通知，不轉送原訊息內容。管理者私訊 `/blocknotice off` 關閉、`/blocknotice on` 開啟，設定保存在 D1；關閉通知不影響自動封鎖。通知發送失敗只記錄日誌，不影響封鎖。`/blocked` 依時間列出最近 30 位封鎖中的使用者。時間依 `TIME_ZONE` 顯示，未設定則為 UTC。
+每次自動封鎖會發一則通知，列出觸發的關鍵字、時間、名稱、使用者名稱、User ID 及解除指令；話題模式發到管理群組的 General，私訊模式發給管理者。同一人只在被封鎖的那一次通知，不轉送原訊息內容。管理者私訊 `/blocknotice off` 關閉、`/blocknotice on` 開啟，設定保存在 D1；關閉通知不影響自動封鎖。通知發送失敗只記錄日誌，不影響封鎖。`/blocked` 依時間列出最近 30 位封鎖中的使用者與封鎖原因（關鍵字、正則、訊息類型、AI 信心度或手動封鎖；舊版封鎖的沒有原因）。時間依 `TIME_ZONE` 顯示，未設定則為 UTC。
 
 用量：名單在每個暖 Worker 的記憶體快取 1 分鐘，正常訊息最多每分鐘多讀一筆設定；比對新增的欄位只在記憶體內進行，不增加 D1 用量。處理修改指令的 Worker 立即生效，其他 Worker 最遲 1 分鐘。命中時只寫入一筆封鎖並發一則通知，不建立話題或對照。沒有新增依賴、服務或排程；每個 Webhook 的既有去重寫入仍會消耗額度，這不是抗流量攻擊服務。
 
@@ -168,7 +168,7 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 - **正則規則**：`/regex add 規則` 一次加一條（JavaScript 正則語法，最多 30 條、每條 200 字），`/regex del 編號或規則` 移除，`/regex clear` 清空。比對範圍和關鍵字相同，比對前已轉小寫、統一全半形並去除不可見字元，適合抓拆字或變形，例如 `加\s*[v微薇]`。規則只由管理者設定；過於複雜的正則可能拖慢處理。
 - **AI 判斷**：上述規則都沒命中時，把陌生人的文字或說明連同顯示名稱交給 [Workers AI](https://developers.cloudflare.com/workers-ai/)（`@cf/meta/llama-3.1-8b-instruct-fast`）判斷，信心度達門檻（預設 65%）就封鎖。用 `/ai on`、`/ai off` 開關，`/ai threshold 80` 調整門檻（50–99）。Wrangler 設定須綁定 `"ai": { "binding": "AI" }`（範例已包含），沒綁定時自動停用。逾時、錯誤或免費額度用完時照常轉送；編輯過的訊息不再判斷。小模型可能誤判，誤封時用 `/unblock USER_ID` 解除。訊息內容會送到 Cloudflare 的 Workers AI 處理，用量計入 Workers AI 的每日免費額度。
 
-任何封鎖（自動封鎖或話題內的 `/block`）都會刪除該使用者的話題；手動封鎖的確認改發到 General。解封後對方再傳訊息，會開新的話題。手動封鎖也可以設定給對方的回覆：`/blockreply manual 文字`，用 `/blockreply manual off` 關閉；自動封鎖的回覆仍用 `/blockreply 文字` 設定。
+任何封鎖（自動封鎖或話題內的 `/block`）都會刪除該使用者的話題；手動封鎖的確認改發到 General。已封鎖的人若還留著話題，在話題內再傳一次 `/block` 即可刪除。解封後對方再傳訊息，會開新的話題。手動封鎖也可以設定給對方的回覆：`/blockreply manual 文字`，用 `/blockreply manual off` 關閉；自動封鎖的回覆仍用 `/blockreply 文字` 設定。
 
 所有設定指令（`/filters`、`/keywords`、`/regex`、`/blocktypes`、`/ai`、`/blocked`、`/blocknotice`、`/blockreply`、`/unblock USER_ID`）都能在管理者私訊，或管理群組任一處（含 General）使用，回覆會出現在下指令的位置。`/filters` 一次列出所有反垃圾設定。規則與類型檢查都在記憶體內進行，不增加 D1 用量。
 
@@ -330,7 +330,7 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 | 使用場所 | コマンド | 用途 |
 |---|---|---|
 | Bot との個別チャット（ユーザー） | `/start`、`/help`、`/id` | 開始時のメッセージ、使い方、自分の User ID |
-| Bot との個別チャット（管理者） | `/start`、`/help`、`/status` | メニュー設定、コマンド案内、過去24時間の処理状況と Webhook 保留件数 |
+| Bot との個別チャット（管理者）または管理グループ | `/start`、`/help`、`/status` | メニュー設定、コマンド案内、過去24時間の処理状況と Webhook 保留件数 |
 | Bot との個別チャット（管理者）または管理グループ | `/unblock USER_ID` | ID による解除。自動ブロックやトピックのないユーザーにも使えます |
 | Bot との個別チャット（管理者）または管理グループ | `/keywords`、`/keywords add 語1,語2`、`/keywords del 語1,語2`、`/keywords clear` | キーワードのブロックリストの表示、追加、削除、全削除 |
 | Bot との個別チャット（管理者）または管理グループ | `/blocked`、`/blocknotice`、`/blocknotice on`、`/blocknotice off` | ブロック一覧の表示、自動ブロック通知の表示と切り替え |
@@ -339,7 +339,7 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 | 管理グループのユーザートピック | `/user`、`/block`、`/unblock`、`/close`、`/help`、`/status` | 情報表示、ブロック（トピックも削除）／解除、トピックを閉じる、案内／状況確認 |
 | 管理者個別チャットモードで転送メッセージへの管理者の返信 | `/user`、`/block`、`/unblock` | そのメッセージのユーザーを操作 |
 
-管理権限は `ADMIN_USER_ID` だけで判定します。管理者が `/start` を個別チャットすると、既定のユーザー用メニューと本人専用の管理メニューを更新し、通常の HTTPS Webhook に `callback_query` を追加します。独自の証明書を使う Webhook は手動で更新してください。メニューはメッセージごとに設定し直しません。
+管理権限は `ADMIN_USER_ID` だけで判定します。管理者が個別チャットか管理グループで `/start` を送ると（両方のメニューは同じ内容・同じ順序で、グループには末尾にユーザーのトピック内だけで使う `/user`、`/block`、`/close` が加わります）、既定のユーザー用メニューと本人専用の管理メニューを更新し、通常の HTTPS Webhook に `callback_query` を追加します。独自の証明書を使う Webhook は手動で更新してください。メニューはメッセージごとに設定し直しません。
 
 トピックモードのグループが使えない場合（Bot の削除・発言制限・権限の取り消し、トピック機能の無効化、グループの消失）、ユーザーのメッセージとアルバムはユーザー情報付きで管理者の個別チャットに転送し、相手にはエラーを表示しません。管理者は転送されたメッセージに個別チャットで返信・編集すれば相手に届きます。「グループが使えない」旨と原因は1時間に最大1回通知します。自動ブロック通知が General に送れない場合も個別チャットに送ります。グループが復旧すると、新しいメッセージは設定変更なしでトピックに戻ります。個別トピックの終了や削除は従来どおり再開・再作成し、Telegram の一時的なエラーは個別チャットに切り替えず再試行します。
 
@@ -355,7 +355,7 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 
 管理者は Bot との個別チャットで `/keywords` を送ると一覧を確認でき、`/keywords add 語1,語2` で複数を一度に追加（半角カンマ区切り、全角カンマも可）、`/keywords del 語1,語2` で削除、`/keywords clear` ですべて削除します。最大100件、各30文字までで、重複は自動で除外します。一覧は D1 に保存され、変更に再デプロイは不要です。
 
-自動ブロックのたびに、一致したキーワード、日時、名前、ユーザー名、User ID、解除コマンドを通知します。トピックモードでは管理グループの General、個別チャットモードでは管理者に送ります。通知はブロックした1回だけで、元のメッセージ内容は転送しません。管理者は個別チャットで `/blocknotice off` で無効、`/blocknotice on` で有効にでき、設定は D1 に保存されます。通知を無効にしても自動ブロックは続きます。通知の送信失敗はログに記録するだけで、ブロックには影響しません。`/blocked` はブロック中のユーザーを新しい順に最大30件表示します。日時は `TIME_ZONE` に従い、未設定なら UTC です。
+自動ブロックのたびに、一致したキーワード、日時、名前、ユーザー名、User ID、解除コマンドを通知します。トピックモードでは管理グループの General、個別チャットモードでは管理者に送ります。通知はブロックした1回だけで、元のメッセージ内容は転送しません。管理者は個別チャットで `/blocknotice off` で無効、`/blocknotice on` で有効にでき、設定は D1 に保存されます。通知を無効にしても自動ブロックは続きます。通知の送信失敗はログに記録するだけで、ブロックには影響しません。`/blocked` はブロック中のユーザーを新しい順に最大30件、ブロックの理由（キーワード、正規表現、種類、AI の確信度、手動）とともに表示します。旧バージョンでのブロックには理由がありません。日時は `TIME_ZONE` に従い、未設定なら UTC です。
 
 使用量：一覧は稼働中の Worker ごとに1分間メモリにキャッシュするため、通常メッセージで追加される読み取りは1分に最大1件です。追加した照合項目はメモリ内で処理し、D1 の使用量は増えません。変更コマンドを処理した Worker では即時、他の Worker でも1分以内に反映されます。一致時はブロックを1件書き込み通知を1件送るだけで、トピックや対応記録は作りません。依存関係・サービス・定期処理の追加はありませんが、Webhook の既存の重複防止処理は引き続き枠を消費します。大量アクセスを防ぐ仕組みではありません。
 
@@ -371,7 +371,7 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 - **正規表現ルール**：`/regex add ルール` で1件ずつ追加（JavaScript の正規表現、最大30件、各200文字）、`/regex del 番号またはルール` で削除、`/regex clear` ですべて削除します。照合範囲はキーワードと同じで、小文字化・全角半角の統一・不可視文字の除去を行ってから照合するため、`加\s*[v微薇]` のような分割や言い換えの検出に向きます。ルールを設定できるのは管理者だけです。複雑すぎる正規表現は処理を遅くすることがあります。
 - **AI 判定**：上のルールに一致しなかった場合だけ、知らない相手のテキストやキャプションと表示名を [Workers AI](https://developers.cloudflare.com/workers-ai/)（`@cf/meta/llama-3.1-8b-instruct-fast`）で判定し、確信度がしきい値（既定65%）以上ならブロックします。`/ai on`、`/ai off` で切り替え、`/ai threshold 80` でしきい値（50〜99）を変更します。Wrangler の設定に `"ai": { "binding": "AI" }` が必要で（設定例に含まれています）、バインドがなければ自動で無効になります。タイムアウト、エラー、無料枠超過のときはそのまま転送し、編集後のメッセージは判定しません。小さなモデルなので誤判定があり得ます。誤ってブロックした場合は `/unblock USER_ID` で解除してください。メッセージ内容は Cloudflare の Workers AI で処理され、使用量は Workers AI の1日の無料枠に計上されます。
 
-ブロック（自動、またはトピック内の `/block`）すると、そのユーザーのトピックを削除します。手動ブロックの確認は General に送ります。解除後に相手が再度送ると新しいトピックを作ります。手動ブロック時の返信も `/blockreply manual 文字` で設定でき、`/blockreply manual off` で無効にできます。自動ブロック時の返信は引き続き `/blockreply 文字` で設定します。
+ブロック（自動、またはトピック内の `/block`）すると、そのユーザーのトピックを削除します。手動ブロックの確認は General に送ります。ブロック済みのユーザーのトピックが残っている場合は、その中でもう一度 `/block` を送ると削除できます。解除後に相手が再度送ると新しいトピックを作ります。手動ブロック時の返信も `/blockreply manual 文字` で設定でき、`/blockreply manual off` で無効にできます。自動ブロック時の返信は引き続き `/blockreply 文字` で設定します。
 
 設定コマンド（`/filters`、`/keywords`、`/regex`、`/blocktypes`、`/ai`、`/blocked`、`/blocknotice`、`/blockreply`、`/unblock USER_ID`）は、管理者の個別チャットでも、管理グループ内のどこでも（General を含む）使え、返信はコマンドを送った場所に届きます。`/filters` でスパム対策の設定をまとめて確認できます。ルールと種類の照合はメモリ内で行い、D1 の使用量は増えません。
 
@@ -533,7 +533,7 @@ Users message the bot privately. The admin replies in the matching topic or, in 
 | Where | Commands | Purpose |
 |---|---|---|
 | User's private chat with the bot | `/start`, `/help`, `/id` | Welcome message, instructions, own User ID |
-| Admin's private chat with the bot | `/start`, `/help`, `/status` | Set command menu, show help, see 24-hour processing and webhook pending count |
+| Admin's private chat or the admin group | `/start`, `/help`, `/status` | Set command menu, show help, see 24-hour processing and webhook pending count |
 | Admin's private chat or the admin group | `/unblock USER_ID` | Unblock by ID, including auto-blocked users and users without a topic |
 | Admin's private chat or the admin group | `/keywords`, `/keywords add word1,word2`, `/keywords del word1,word2`, `/keywords clear` | Show, add to, remove from, or clear the keyword blocklist |
 | Admin's private chat or the admin group | `/blocked`, `/blocknotice`, `/blocknotice on`, `/blocknotice off` | Show blocked users; show or toggle auto-block notices |
@@ -542,7 +542,7 @@ Users message the bot privately. The admin replies in the matching topic or, in 
 | User topic in the admin group | `/user`, `/block`, `/unblock`, `/close`, `/help`, `/status` | User details, block (and delete the topic)/unblock, close topic, help/status |
 | Admin private-chat mode: reply to a relayed message | `/user`, `/block`, `/unblock` | Act on the user belonging to that message |
 
-Only `ADMIN_USER_ID` grants admin access. The admin sends `/start` privately to refresh the default user menu and their private admin menus, and subscribe standard HTTPS webhooks to `callback_query`. Webhooks with a custom certificate need a manual subscription update. Menus are not reset on every message.
+Only `ADMIN_USER_ID` grants admin access. The admin sends `/start` privately or in the admin group to refresh the default user menu and their admin menus (same commands in the same order; the group menu ends with `/user`, `/block`, and `/close`, which only work in a user's topic), and subscribe standard HTTPS webhooks to `callback_query`. Webhooks with a custom certificate need a manual subscription update. Menus are not reset on every message.
 
 If the topic-mode group becomes unusable (the bot is removed, muted, or loses its rights, topics are disabled, or the group no longer exists), user messages and albums are relayed to the admin's private chat with the user's details, and the sender sees no error. The admin replies to or edits those relayed messages privately to answer, and receives a "group unavailable" alert with the reason at most once an hour. Auto-block notices that cannot reach General also go to the private chat. Once the group works again, new messages return to topics with no setting change. A single closed or deleted topic is still reopened or recreated as before, and temporary Telegram errors are retried instead of switching to the private chat.
 
@@ -558,7 +558,7 @@ Users simply send messages, with no check or question. If a user's text, media c
 
 The admin sends `/keywords` privately to view the list, `/keywords add word1,word2` to add several at once (comma-separated; full-width commas also work), `/keywords del word1,word2` to remove them, and `/keywords clear` to remove all. Up to 100 keywords of 30 characters each; duplicates are skipped. The list is stored in D1 and changes need no redeploy.
 
-Each automatic block sends one notice with the matched keyword, time, name, username, User ID, and the unblock command: to the admin group's General topic in topic mode, or to the admin in private-chat mode. A sender is reported only when blocked, and the original message is not relayed. The admin turns notices off with `/blocknotice off` and on with `/blocknotice on`; the setting is stored in D1, and turning notices off does not stop automatic blocking. A failed notice is only logged and does not affect the block. `/blocked` lists up to 30 currently blocked users, newest first. Times use `TIME_ZONE`, or UTC when unset.
+Each automatic block sends one notice with the matched keyword, time, name, username, User ID, and the unblock command: to the admin group's General topic in topic mode, or to the admin in private-chat mode. A sender is reported only when blocked, and the original message is not relayed. The admin turns notices off with `/blocknotice off` and on with `/blocknotice on`; the setting is stored in D1, and turning notices off does not stop automatic blocking. A failed notice is only logged and does not affect the block. `/blocked` lists up to 30 currently blocked users, newest first, with the reason (keyword, regex, message type, AI confidence, or manual); blocks made by older versions have none. Times use `TIME_ZONE`, or UTC when unset.
 
 Usage: each warm Worker caches the list in memory for one minute, so normal messages add at most one settings read per minute; the extra checked fields are compared in memory and add no D1 usage. The Worker handling a change applies it immediately, others within a minute. A match writes one block record and sends one notice, creating no topic or mapping. No dependencies, services, or schedules are added. Existing webhook deduplication still consumes quota on each update; this is not flood protection.
 
@@ -574,7 +574,7 @@ Like keywords, these rules only check users the admin has not replied to or unbl
 - **Regex rules**: `/regex add rule` adds one (JavaScript regex syntax; up to 30 rules of 200 characters), `/regex del number-or-rule` removes one, and `/regex clear` removes all. Rules check the same fields as keywords, after lowercasing, unifying full/half width, and removing invisible characters, which suits split or disguised words such as `加\s*[v微薇]`. Only the admin sets rules; an overly complex regex can slow processing.
 - **AI check**: when none of the rules above matched, a stranger's text or caption and display name go to [Workers AI](https://developers.cloudflare.com/workers-ai/) (`@cf/meta/llama-3.1-8b-instruct-fast`), and the sender is blocked when the confidence reaches the threshold (65% by default). Use `/ai on` or `/ai off` to toggle it and `/ai threshold 80` to change the threshold (50–99). The Wrangler config needs `"ai": { "binding": "AI" }` (included in the example); without the binding the check is off. Timeouts, errors, or an exhausted free quota relay the message as usual, and edited messages are not checked again. A small model can be wrong; undo a false positive with `/unblock USER_ID`. Message content is processed by Cloudflare Workers AI, and usage counts toward its daily free allocation.
 
-Any block (automatic, or `/block` in a topic) deletes the user's topic; a manual block is confirmed in General instead. If the user writes again after an unblock, a new topic is opened. Manual blocks can also send the user a reply: set it with `/blockreply manual text` and turn it off with `/blockreply manual off`. The auto-block reply is still set with `/blockreply text`.
+Any block (automatic, or `/block` in a topic) deletes the user's topic; a manual block is confirmed in General instead. If a blocked user's topic is still there, send `/block` in it again to delete it. If the user writes again after an unblock, a new topic is opened. Manual blocks can also send the user a reply: set it with `/blockreply manual text` and turn it off with `/blockreply manual off`. The auto-block reply is still set with `/blockreply text`.
 
 All settings commands (`/filters`, `/keywords`, `/regex`, `/blocktypes`, `/ai`, `/blocked`, `/blocknotice`, `/blockreply`, `/unblock USER_ID`) work in the admin's private chat and anywhere in the admin group, including General, and reply where the command was sent. `/filters` lists all anti-spam settings at once. Rule and type checks run in memory and add no D1 usage.
 
