@@ -1867,9 +1867,9 @@ test("清空名單；封鎖清單依時間列出封鎖者並可解除", () => wi
   const list = calls.filter((call) => call.method === "editMessageText").at(-1).payload;
   assert.equal(list.parse_mode, "HTML");
   assert.deepEqual(list.text.split("\n"), [
-    `${t("zh", "blockedList")}：2`, "",
-    `1. <code>/unblock 6</code> · ${t("zh", "notProvided")} · 2027-01-15 08:00`,
-    "2. <code>/unblock 5</code> · 舊&lt;封鎖&gt; · @old_one · 2023-11-14 22:13", "",
+    `${t("zh", "blockedList")}：2`, t("zh", "blockedListColumns"),
+    "<code>6</code>｜01-15 08:00｜—｜—",
+    '<code>5</code>｜11-14 22:13｜—｜<a href="https://t.me/old_one">舊&lt;封鎖&gt;</a>', "",
     t("zh", "blockedListHint")
   ]);
 }));
@@ -2229,19 +2229,19 @@ test("封鎖原因存入 D1 並列在封鎖清單；解封後清除，舊封鎖�
   };
   await processUpdate({ message: adminInput(10, "keywords_add", "博彩<b>") }, env);
   await processUpdate({ message: userMessage(20, { text: "推博彩<b>" }) }, env);
-  assert.ok((await listed(11)).includes(`${t("zh", "matchedKeyword")}：<code>博彩&lt;b&gt;</code>`));
+  assert.ok((await listed(11)).includes("｜博彩&lt;b&gt;｜"));
   await processUpdate({ message: adminMessage(60, "/unblock 2") }, env);
   assert.equal((await db.prepare("SELECT blocked_keyword FROM users WHERE user_id = '2'").first()).blocked_keyword, null);
 
   await processUpdate({ message: userMessage(30, { chat: { id: 5, type: "private" }, from: { id: 5, is_bot: false, first_name: "AI" }, text: "你好" }) }, env);
-  assert.ok((await listed(13)).includes(`${t("zh", "matchedAi")}：90%`));
+  assert.ok((await listed(13)).includes("｜AI 90%｜"));
 
   db.database.exec("INSERT INTO users(user_id,first_name,topic_id,topic_card_message_id,created_at,updated_at) VALUES ('6','手動',96,0,1,1)");
   await processUpdate({ callback_query: groupTap("u:block:6") }, env);
   db.database.exec("INSERT INTO users(user_id,first_name,blocked,created_at,updated_at) VALUES ('7','舊封鎖',1,1,1)");
   const text = await listed(14);
-  assert.ok(text.split("\n").find((line) => line.includes("<code>/unblock 6</code>")).endsWith(t("zh", "blockedManually")));
-  assert.ok(text.split("\n").some((line) => line.includes("<code>/unblock 7</code>") && line.includes("舊封鎖")));
+  assert.ok(text.split("\n").find((line) => line.includes("<code>6</code>")).includes(`｜${t("zh", "blockedManuallyShort")}｜`));
+  assert.ok(text.split("\n").some((line) => line.includes("<code>7</code>") && line.includes("舊封鎖")));
 }));
 
 test("輸入依送出時間排序：update_id 變小仍生效，較舊的重送不覆蓋", () => withDatabaseMock(async (db) => {
@@ -2425,16 +2425,18 @@ test("管理選單會替還開著的舊話題補上資訊卡按鈕，失敗不�
   assert.deepEqual(buttonData(edits[0]), ["u:ask:2", "u:close:2"]);
 }));
 
-test("封鎖清單分頁並附可複製的 /unblock；私訊、General 與話題都能解除，其他人不行，且不列入選單", () => withDatabaseMock(async (db) => {
+test("封鎖清單每頁 20 人，/unblock 只在說明出現一次；私訊、General 與話題都能解除，其他人不行，且不列入選單", () => withDatabaseMock(async (db) => {
   const calls = [], env = auditEnv(db);
   globalThis.fetch = recordCalls(calls);
   const insert = db.database.prepare("INSERT INTO users(user_id,first_name,blocked,created_at,updated_at) VALUES (?,?,1,1,?)");
-  for (let id = 10; id < 26; id += 1) insert.run(String(id), `人${id}`, 100 - id);
+  for (let id = 5; id < 26; id += 1) insert.run(String(id), `人${id}`, 100 - id);
   const panel = () => calls.filter((call) => call.method === "editMessageText").at(-1).payload;
   await processUpdate({ callback_query: groupTap("m:blocked") }, env);
   assert.deepEqual(buttonData(panel()), ["noop", "m:blocked:1", "m:main"]);
+  assert.equal(panel().text.match(/<code>/g).length, 20);
+  assert.equal(panel().text.match(/\/unblock/g).length, 1);
   await processUpdate({ callback_query: groupTap("m:blocked:1") }, env);
-  assert.ok(panel().text.includes("16. <code>/unblock 25</code> · 人25"));
+  assert.ok(panel().text.includes("<code>25</code>｜"));
   assert.deepEqual(buttonData(panel()), ["m:blocked:0", "noop", "m:main"]);
 
   await processUpdate({ message: groupMessage(30, "/unblock 25", { from: { id: 9, is_bot: false } }) }, env);

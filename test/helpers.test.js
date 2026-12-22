@@ -7,7 +7,8 @@ import {
   clampInteger,
   escapeHtml,
   parseCommand,
-  truncate
+  truncate,
+  truncateWidth
 } from "../src/index.js";
 import { t } from "../src/i18n.js";
 
@@ -76,6 +77,14 @@ test("escapeHtml 跳脫特殊字元", () => {
 
 test("truncate 不拆散 Unicode 字元", () => {
   assert.equal(truncate("甲乙丙丁", 3), "甲乙…");
+});
+
+test("truncateWidth 依顯示寬度截斷，中文與符號算兩格", () => {
+  assert.equal(truncateWidth("Liam Club1", 10), "Liam Club1");
+  assert.equal(truncateWidth("Vera Mitchell", 10), "Vera Mit…");
+  assert.equal(truncateWidth("回收♻网du亏损", 10), "回收♻网…");
+  assert.equal(truncateWidth("兴娜小郎君", 10), "兴娜小郎君");
+  assert.equal(truncateWidth("", 10), "");
 });
 
 test("clampInteger 套用範圍與預設值", () => {

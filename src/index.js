@@ -13,7 +13,9 @@ const SETTINGS_CACHE_MS = 60_000;
 const MAX_KEYWORDS = 100;
 const MAX_KEYWORD_LENGTH = 30;
 const WORD_CHAR = /[\p{Script=Latin}\p{Nd}_]/u;
-const BLOCKED_PAGE_SIZE = 15;
+const BLOCKED_PAGE_SIZE = 20;
+const BLOCKED_NAME_WIDTH = 10;
+const BLOCKED_REASON_WIDTH = 16;
 const TOPIC_CARD_REFRESH_LIMIT = 10;
 const INPUT_WINDOW_SECONDS = 3600;
 const AI_THRESHOLD_CHOICES = [65, 75, 85, 95];
@@ -1042,7 +1044,7 @@ async function buildPanel(name, env, page = 0) {
     }
   }
   if (PANEL_BACK[name]) rows.push([button(`↩️ ${say("back")}`, `m:${PANEL_BACK[name]}`)]);
-  return { text, parse_mode, reply_markup: { inline_keyboard: rows } };
+  return { text, parse_mode, link_preview_options: { is_disabled: true }, reply_markup: { inline_keyboard: rows } };
 }
 
 async function sendPanel(env, message, name, notice) {
@@ -1172,6 +1174,14 @@ async function unblockUser(env, userId) {
   return Number(result.meta?.changes || 0) === 1;
 }
 
+function shortBlockReason(reason, language) {
+  if (!reason) return "—";
+  if (reason.kind === "manual") return t(language, "blockedManuallyShort");
+  if (reason.kind === "type") return t(language, `type_${reason.detail}`);
+  if (reason.kind === "ai") return `AI ${Math.round(reason.detail * 100)}%`;
+  return escapeHtml(truncateWidth(reason.detail, BLOCKED_REASON_WIDTH));
+}
+
 async function buildBlockedPage(env, requestedPage) {
   const language = env.BOT_LANGUAGE;
   const separator = t(language, "fieldSeparator");
@@ -1184,14 +1194,12 @@ async function buildBlockedPage(env, requestedPage) {
     WHERE blocked = 1 ORDER BY updated_at DESC, user_id LIMIT ? OFFSET ?
   `).bind(BLOCKED_PAGE_SIZE, page * BLOCKED_PAGE_SIZE).all()).results || [];
   const rows = [];
-  const lines = users.map((row, index) => {
-    const name = truncate(safeIdentityText([row.first_name, row.last_name].filter(Boolean).join(" ")), 32);
-    const reason = readBlockReason(row.blocked_keyword);
-    if (typeof reason?.detail === "string") reason.detail = truncate(reason.detail, 40);
-    return `${page * BLOCKED_PAGE_SIZE + index + 1}. ` + [`<code>/unblock ${escapeHtml(row.user_id)}</code>`, escapeHtml(name) || t(language, "notProvided"),
-      row.username ? `@${escapeHtml(safeIdentityText(row.username))}` : null,
-      escapeHtml(formatDateTime(row.updated_at, env).slice(0, 16)),
-      reason ? blockReasonLine(reason, language) : null].filter(Boolean).join(" · ");
+  const lines = users.map((row) => {
+    const name = escapeHtml(truncateWidth(safeIdentityText([row.first_name, row.last_name].filter(Boolean).join(" ")),
+      BLOCKED_NAME_WIDTH)) || "—";
+    return [`<code>${escapeHtml(row.user_id)}</code>`, formatDateTime(row.updated_at, env).slice(5, 16),
+      shortBlockReason(readBlockReason(row.blocked_keyword), language),
+      /^\w{4,32}$/.test(row.username || "") ? `<a href="https://t.me/${row.username}">${name}</a>` : name].join("｜");
   });
   if (pages > 1) {
     rows.push([
@@ -1200,7 +1208,7 @@ async function buildBlockedPage(env, requestedPage) {
       ...(page < pages - 1 ? [{ text: `${t(language, "next")} ➡️`, callback_data: `m:blocked:${page + 1}` }] : [])
     ]);
   }
-  return { text: [`${t(language, "blockedList")}${separator}${total}`, "", ...lines, "", t(language, "blockedListHint")].join("\n"), rows };
+  return { text: [`${t(language, "blockedList")}${separator}${total}`, t(language, "blockedListColumns"), ...lines, "", t(language, "blockedListHint")].join("\n"), rows };
 }
 
 export async function relayUserMessageToAdmin(message, user, env, now) {
@@ -2356,6 +2364,16 @@ export function escapeHtml(value) {
 export function truncate(value, maxLength) {
   const chars = Array.from(String(value));
   return chars.length <= maxLength ? value : `${chars.slice(0, maxLength - 1).join("")}…`;
+}
+
+// Cuts by display width: CJK, emoji and symbols count as two columns.
+export function truncateWidth(value, maxWidth) {
+  const chars = Array.from(String(value));
+  const width = (char) => /[A-Za-z0-9 ]/.test(char) ? 1 : 2;
+  if (chars.reduce((sum, char) => sum + width(char), 0) <= maxWidth) return String(value);
+  let used = 0, index = 0;
+  while (used + width(chars[index]) <= maxWidth - 2) used += width(chars[index++]);
+  return `${chars.slice(0, index).join("")}…`;
 }
 
 export function clampInteger(value, min, max, fallback) {
