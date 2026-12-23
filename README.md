@@ -136,7 +136,7 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 - **封鎖與關閉話題**：按鈕在每個話題開頭的使用者資訊下方；私訊模式則在每位使用者的資訊下方。較早開的話題沒有按鈕時，開啟一次管理選單，就會替最近 10 個未封鎖的話題補上。封鎖要再按一次確認。
 - **解除封鎖**：在封鎖清單點一下對方的 ID 複製，再於私訊或管理群組任一處傳送 `/unblock USER_ID`；也可點封鎖通知上的按鈕。這個指令不列在輸入框旁的選單。
 - **開關類設定**：通知、訊息類型、AI 與門檻直接點按鈕切換。
-- **需要打字的設定**：關鍵字、正則與回覆文字，點按鈕後 Bot 會傳一則提示，**回覆那則提示**輸入內容即可，一小時內有效。
+- **需要打字的設定**：關鍵字、正則與回覆文字，點按鈕後 Bot 會傳一則提示，**回覆那則提示**輸入內容即可，一小時內有效。回覆後，或改點其他按鈕、傳送指令時，提示會自動刪除。
 
 按鈕與輸入只接受管理者操作。
 
@@ -177,7 +177,7 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 
 規則與類型檢查都在記憶體內進行，不增加 D1 用量。
 
-升級前套用 `0008_keyword_blocklist.sql`、`0009_block_notice.sql`、`0010_group_fallback.sql`、`0011_keyword_exemption.sql`、`0012_spam_filters.sql` 與 `0013_ai_keywords.sql`；`0013` 新增 AI 黑名單並預設開啟 AI 加詞；`0012` 預設開啟四種訊息類型的封鎖與 AI 判斷；`0011` 會把已被管理者回覆過的既有使用者設為免比對。原有的算術驗證已移除，舊的 `CAPTCHA_ENABLED` 變數會被忽略；舊資料欄位保留不刪。升級時仍在答題的使用者之後直接轉送，暫存的第一則訊息不再補送。
+升級前套用 `0008_keyword_blocklist.sql`、`0009_block_notice.sql`、`0010_group_fallback.sql`、`0011_keyword_exemption.sql`、`0012_spam_filters.sql`、`0013_ai_keywords.sql` 與 `0014_input_prompts.sql`；`0014` 記錄未回覆的輸入提示以便刪除；`0013` 新增 AI 黑名單並預設開啟 AI 加詞；`0012` 預設開啟四種訊息類型的封鎖與 AI 判斷；`0011` 會把已被管理者回覆過的既有使用者設為免比對。原有的算術驗證已移除，舊的 `CAPTCHA_ENABLED` 變數會被忽略；舊資料欄位保留不刪。升級時仍在答題的使用者之後直接轉送，暫存的第一則訊息不再補送。
 
 ### 資料與限制
 
@@ -344,7 +344,7 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 - **ブロックとトピックを閉じる**：ボタンは各トピック先頭のユーザー情報の下にあります。個別チャットモードでは各ユーザー情報の下にあります。以前のトピックにボタンがない場合は、管理メニューを一度開くと、ブロックしていない直近10件に追加します。ブロックは確認のためもう一度押します。
 - **ブロック解除**：ブロック一覧で相手の ID をタップしてコピーし、個別チャットか管理グループのどこかで `/unblock USER_ID` を送ります。ブロック通知のボタンも使えます。このコマンドは入力欄横のメニューには表示しません。
 - **切り替え式の設定**：通知、メッセージの種類、AI としきい値はボタンで切り替えます。
-- **入力が必要な設定**：キーワード、正規表現、返信文は、ボタンを押すと Bot が案内を送るので、**その案内に返信**して入力します。1時間以内に返信してください。
+- **入力が必要な設定**：キーワード、正規表現、返信文は、ボタンを押すと Bot が案内を送るので、**その案内に返信**して入力します。1時間以内に返信してください。返信後、または別のボタンやコマンドを使うと、案内は自動で削除されます。
 
 ボタンと入力を使えるのは管理者だけです。
 
@@ -385,7 +385,7 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 
 ルールと種類の照合はメモリ内で行い、D1 の使用量は増えません。
 
-更新前に `0008_keyword_blocklist.sql`、`0009_block_notice.sql`、`0010_group_fallback.sql`、`0011_keyword_exemption.sql`、`0012_spam_filters.sql`、`0013_ai_keywords.sql` を適用してください。`0013` は AI ブロックリストを追加し、AI による追加を既定でオンにします。`0012` は4種類のメッセージの即ブロックと AI 判定を既定で有効にします。`0011` は管理者がすでに返信したユーザーを照合対象から外します。従来の計算確認は削除し、古い `CAPTCHA_ENABLED` 変数は無視されます。古いデータ列は残します。更新時に回答待ちだったユーザーはその後そのまま転送され、一時保存された最初のメッセージは自動転送されません。
+更新前に `0008_keyword_blocklist.sql`、`0009_block_notice.sql`、`0010_group_fallback.sql`、`0011_keyword_exemption.sql`、`0012_spam_filters.sql`、`0013_ai_keywords.sql`、`0014_input_prompts.sql` を適用してください。`0014` は未返信の入力案内を記録し、後で削除できるようにします。`0013` は AI ブロックリストを追加し、AI による追加を既定でオンにします。`0012` は4種類のメッセージの即ブロックと AI 判定を既定で有効にします。`0011` は管理者がすでに返信したユーザーを照合対象から外します。従来の計算確認は削除し、古い `CAPTCHA_ENABLED` 変数は無視されます。古いデータ列は残します。更新時に回答待ちだったユーザーはその後そのまま転送され、一時保存された最初のメッセージは自動転送されません。
 
 ### データと制限
 
@@ -552,7 +552,7 @@ Apart from `/unblock USER_ID`, everything is done with the buttons from `/start`
 - **Block and close**: the buttons are under the user card at the top of each topic, or under each user card in private-chat mode. If an older topic has none, open the admin menu once; it adds them to the 10 most recent topics of unblocked users. Blocking asks for a second tap.
 - **Unblock**: in the blocked list, tap the person's ID to copy it, then send `/unblock USER_ID` in private chat or anywhere in the admin group; or tap the button on the block notice. This command is not listed in the menu next to the input box.
 - **Switches**: notices, message types, the AI check, and its threshold change with a tap.
-- **Settings you type**: for keywords, regex rules, and reply texts, the bot sends a prompt after you tap the button; **reply to that prompt** with the value within an hour.
+- **Settings you type**: for keywords, regex rules, and reply texts, the bot sends a prompt after you tap the button; **reply to that prompt** with the value within an hour. The prompt is deleted once you reply, tap another button, or send a command.
 
 Only the admin can use the buttons and prompts.
 
@@ -593,7 +593,7 @@ Any block, automatic or manual, deletes the user's topic; a manual block is conf
 
 Rule and type checks run in memory and add no D1 usage.
 
-Apply `0008_keyword_blocklist.sql`, `0009_block_notice.sql`, `0010_group_fallback.sql`, `0011_keyword_exemption.sql`, `0012_spam_filters.sql`, and `0013_ai_keywords.sql` before upgrading. `0013` adds the AI blocklist, with AI additions on by default. `0012` turns on blocking of the four message types and the AI check by default. `0011` exempts existing users the admin has already replied to. The arithmetic check was removed, and an old `CAPTCHA_ENABLED` variable is ignored. Old data columns are kept. Users still answering a question when you upgrade are relayed directly afterwards; their staged first message is not replayed.
+Apply `0008_keyword_blocklist.sql`, `0009_block_notice.sql`, `0010_group_fallback.sql`, `0011_keyword_exemption.sql`, `0012_spam_filters.sql`, `0013_ai_keywords.sql`, and `0014_input_prompts.sql` before upgrading. `0014` records unanswered input prompts so they can be deleted. `0013` adds the AI blocklist, with AI additions on by default. `0012` turns on blocking of the four message types and the AI check by default. `0011` exempts existing users the admin has already replied to. The arithmetic check was removed, and an old `CAPTCHA_ENABLED` variable is ignored. Old data columns are kept. Users still answering a question when you upgrade are relayed directly afterwards; their staged first message is not replayed.
 
 ### Data and limits
 

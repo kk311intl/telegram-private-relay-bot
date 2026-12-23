@@ -148,7 +148,7 @@ export default {
   },
 
   async scheduled(_event, env, ctx) {
-    ctx.waitUntil(cleanDatabase(env.BOT_DB));
+    ctx.waitUntil(Promise.all([cleanDatabase(env.BOT_DB), clearPrompts(env, INPUT_WINDOW_SECONDS)]));
   }
 };
 
@@ -200,6 +200,7 @@ async function processMessage(message, env) {
 }
 
 async function processAdminPrivateMessage(message, env) {
+  if (parseCommand(message.text)) await clearPrompts(env);
   if (parseCommand(message.text) === "unblock") return processUnblockCommand(message, env);
   if (parseCommand(message.text) && (!message.reply_to_message || promptedAction(message, env))) return openAdminMenu(message, env);
   if (await processAdminInput(message, env)) return;
@@ -950,9 +951,31 @@ function promptedAction(message, env) {
 }
 
 async function sendPrompt(env, message, action) {
-  await telegram(env, "sendMessage", {
+  const sent = await telegram(env, "sendMessage", {
     ...replyTarget(message), text: t(env.BOT_LANGUAGE, `ask_${action}`), reply_markup: { force_reply: true }
   });
+  await env.BOT_DB.prepare("UPDATE bot_settings SET input_prompts = input_prompts || ? WHERE id = 1")
+    .bind(`${message.chat.id}:${sent.message_id}:${Math.floor(Date.now() / 1000)} `).run();
+}
+
+// An open prompt keeps the admin's input box in reply mode, so it is deleted once answered or left behind.
+// Failures never block the admin's action; prompts that could still be deleted later stay recorded.
+async function clearPrompts(env, minAge = 0) {
+  try {
+    const row = await env.BOT_DB.prepare("SELECT input_prompts FROM bot_settings WHERE id = 1").first();
+    const latest = Math.floor(Date.now() / 1000) - minAge;
+    for (const entry of (row?.input_prompts || "").split(" ").filter(Boolean)) {
+      const [chatId, messageId, sentAt] = entry.split(":");
+      if (Number(sentAt) > latest) continue;
+      await telegram(env, "deleteMessage", { chat_id: chatId, message_id: Number(messageId) }).catch((error) => {
+        if (error.retryable) throw error;
+      });
+      await env.BOT_DB.prepare("UPDATE bot_settings SET input_prompts = replace(input_prompts, ?, '') WHERE id = 1")
+        .bind(`${entry} `).run();
+    }
+  } catch (error) {
+    console.log(JSON.stringify({ event: "prompt_cleanup_failed", error: sanitizeError(error) }));
+  }
 }
 
 async function processAdminInput(message, env) {
@@ -967,6 +990,7 @@ async function processAdminInput(message, env) {
     : !value ? t(env.BOT_LANGUAGE, "inputTextOnly")
       : await saveAdminInput(action, value, commandOrder(message, env), env);
   await sendPanel(env, message, INPUT_PANELS[action], notice);
+  await clearPrompts(env);
   return true;
 }
 
@@ -1194,6 +1218,7 @@ async function processAdminCallback(query, env) {
   if (chatId !== String(env.ADMIN_USER_ID) && (!env.ADMIN_GROUP_ID || chatId !== String(env.ADMIN_GROUP_ID))) return answer();
   let toast;
   try {
+    await clearPrompts(env);
     const [kind, action, value] = query.data.split(":");
     const place = { chat_id: query.message.chat.id, message_id: query.message.message_id };
     const showPanel = async (name, number) => {
@@ -1452,6 +1477,7 @@ function buildDirectUserStatus(user, language) {
 
 async function processAdminTopicMessage(message, env) {
   if (String(message.from?.id) !== String(env.ADMIN_USER_ID)) return;
+  if (parseCommand(message.text)) await clearPrompts(env);
   if (parseCommand(message.text) === "unblock") return processUnblockCommand(message, env);
   if (parseCommand(message.text)) {
     const user = message.message_thread_id && message.is_topic_message !== false
@@ -2412,6 +2438,7 @@ async function readiness(env) {
           AND blocked_types IS NOT NULL AND blocked_types_message_id >= 0
           AND ai_filter IN (0, 1) AND ai_threshold BETWEEN 50 AND 99 AND ai_message_id >= 0
           AND ai_keywords IS NOT NULL AND ai_keywords_message_id >= 0 AND ai_learn IN (0, 1)
+          AND input_prompts IS NOT NULL
           AND manual_block_reply_message_id >= 0) AS settings_ok
     `).first();
     if (schema?.settings_ok !== 1) throw new Error("反垃圾設定遺失");

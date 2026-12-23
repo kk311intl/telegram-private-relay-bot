@@ -742,6 +742,8 @@ test("ready 拒絕缺少新 migration 的 D1，套用後恢復", async () => {
     db.database.exec(readFileSync(new URL("../migrations/0012_spam_filters.sql", import.meta.url), "utf8"));
     assert.equal((await worker.fetch(request(), auditEnv(db))).status, 503);
     db.database.exec(readFileSync(new URL("../migrations/0013_ai_keywords.sql", import.meta.url), "utf8"));
+    assert.equal((await worker.fetch(request(), auditEnv(db))).status, 503);
+    db.database.exec(readFileSync(new URL("../migrations/0014_input_prompts.sql", import.meta.url), "utf8"));
     assert.equal((await worker.fetch(request(), auditEnv(db))).status, 200);
   } finally { db.close(); }
 });
@@ -1539,7 +1541,7 @@ test("處理狀態排除自身，從既有索引取得最近轉送及簡短失�
   }
 });
 
-test("無異常時處理狀態只做兩次唯讀查詢，無轉送記錄時不誤報時間", () => withDatabaseMock(async (db) => {
+test("無異常時處理狀態只做三次唯讀查詢（含檢查未回覆的輸入提示），無轉送記錄時不誤報時間", () => withDatabaseMock(async (db) => {
   const sql = [], prepare = db.prepare.bind(db);
   db.prepare = (query) => { sql.push(query); return prepare(query); };
   let text;
@@ -1548,7 +1550,7 @@ test("無異常時處理狀態只做兩次唯讀查詢，無轉送記錄時不�
     text = JSON.parse(init.body).text || text; return telegramResponse(true);
   };
   await processUpdate({ callback_query: adminTap("m:status") }, auditEnv(db));
-  assert.equal(sql.length, 2);
+  assert.equal(sql.length, 3);
   assert.ok(sql.every((query) => /^\s*SELECT/.test(query)));
   assert.ok(text.includes(t("zh", "statusNoRelay")));
   assert.ok(text.includes(`${t("zh", "statusLastError")}：${t("zh", "statusNoError")}`));
@@ -2537,4 +2539,62 @@ test("對方編輯訊息但轉送副本已不存在時仍回報錯誤，不當�
   db.database.exec("INSERT INTO message_map VALUES ('2',90,'-1001',700,'2',1); UPDATE users SET keyword_exempt = 1");
   globalThis.fetch = async () => telegramResponse(null, 400, "Bad Request: message to edit not found");
   await assert.rejects(processUpdate({ edited_message: userMessage(90, { text: "改" }) }, auditEnv(db)), /message to edit not found/);
+}));
+
+test("輸入提示在回覆、改點按鈕、傳指令或逾時後刪除，暫時失敗留待下次", () => withDatabaseMock(async (db) => {
+  const env = auditEnv(db), deleted = [];
+  let nextId = 4000, failure = 0;
+  globalThis.fetch = async (url, init) => {
+    const method = String(url).split("/").pop();
+    if (method === "deleteMessage") {
+      const { chat_id, message_id } = JSON.parse(init.body);
+      if (failure) return new Response(JSON.stringify({ ok: false, error_code: failure, description: "x" }), { status: failure });
+      deleted.push(`${chat_id}:${message_id}`);
+    }
+    return telegramResponse({ message_id: ++nextId });
+  };
+  const open = (tap = adminTap) => processUpdate({ callback_query: tap("i:reply") }, env);
+  const stored = async () => (await db.prepare("SELECT input_prompts FROM bot_settings").first()).input_prompts;
+  const cron = async () => { let done; await worker.scheduled({}, env, { waitUntil(promise) { done = promise; } }); await done; };
+  // Answering a tap also uses up an id, so read the prompt's own id from the database.
+  const promptId = async () => (await stored()).split(":").slice(0, 2).join(":");
+
+  await open();
+  const first = await promptId();
+  await processUpdate({ callback_query: adminTap("m:blocked") }, env);
+  assert.deepEqual([deleted.splice(0), await stored()], [[first], ""]);
+
+  await open(groupTap);
+  const second = await promptId();
+  assert.ok(second.startsWith("-1001:"));
+  await open();
+  const third = await promptId();
+  assert.deepEqual(deleted.splice(0), [second]);
+  await processUpdate({ message: adminInput(21, "reply", "再見") }, env);
+  assert.deepEqual([deleted.splice(0), await stored()], [[third], ""]);
+  assert.equal((await db.prepare("SELECT keyword_reply FROM bot_settings").first()).keyword_reply, "再見");
+
+  for (const [id, text] of [[22, "/start"], [23, "/unblock"]]) {
+    await open();
+    const prompt = await promptId();
+    await processUpdate({ message: { message_id: id, date: 100, text, chat: { id: 1, type: "private" }, from: { id: 1, is_bot: false } } }, env);
+    assert.deepEqual([deleted.splice(0), await stored()], [[prompt], ""], text);
+  }
+
+  await open();
+  const kept = await promptId();
+  await cron();
+  assert.deepEqual(deleted, []);
+  failure = 500;
+  await processUpdate({ callback_query: adminTap("m:main") }, env);
+  assert.equal(await promptId(), kept);
+  failure = 0;
+  await db.prepare("UPDATE bot_settings SET input_prompts = ?").bind(`${kept}:100 `).run();
+  await cron();
+  assert.deepEqual([deleted.splice(0), await stored()], [[kept], ""]);
+
+  await open();
+  failure = 400;
+  await processUpdate({ callback_query: adminTap("m:main") }, env);
+  assert.equal(await stored(), "");
 }));
