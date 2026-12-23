@@ -171,16 +171,17 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 - **直接封鎖的訊息類型**：投票／測驗（`poll`）、待辦清單（`checklist`）、帶按鈕的訊息（`buttons`，通常經由其他 Bot 發出）、聯絡人名片（`contact`），預設全部開啟，點按鈕切換。
 - **正則規則**：一次加一條（JavaScript 正則語法，最多 30 條、每條 200 字），依清單編號移除，也可全部清空。比對範圍和關鍵字相同，比對前已轉小寫、統一全半形並去除不可見字元，適合抓拆字或變形，例如 `加\s*[v微薇]`。規則只由管理者設定；過於複雜的正則可能拖慢處理。
 - **AI 判斷**：上述規則都沒命中時，把陌生人的文字或說明連同顯示名稱交給 [Workers AI](https://developers.cloudflare.com/workers-ai/)（`@cf/meta/llama-3.1-8b-instruct-fast`）判斷，信心度達門檻（預設 65%）就封鎖。用按鈕開關，門檻可選 65%、75%、85%、95%。Wrangler 設定須綁定 `"ai": { "binding": "AI" }`（範例已包含），沒綁定時自動停用。逾時、錯誤或免費額度用完時照常轉送；編輯過的訊息不再判斷。小模型可能誤判，誤封時在封鎖清單解除。訊息內容會送到 Cloudflare 的 Workers AI 處理，用量計入 Workers AI 的每日免費額度。
+- **AI 黑名單**：獨立於關鍵字黑名單，只有 AI 能寫入，管理者可以刪除或清空。AI 判斷以 80% 以上信心度封鎖陌生人時，會再問一次 AI，從那則訊息的原文或顯示名稱挑最多 2 個廣告用詞加入；之後的陌生人命中這些詞就直接封鎖，不必再用 AI 判斷。太短的詞、問候與日常用語、單一英文單字、既有關鍵字已涵蓋的詞不收。封鎖通知會列出新加的詞。刪掉的詞 AI 不會再加；解除封鎖某人時，從他學到的詞也會移除。最多 100 個，滿了淘汰最舊的。「AI 自動加詞」可關閉（預設開啟），關閉後名單內的詞仍會攔截。
 
 任何封鎖（自動或手動）都會刪除該使用者的話題；手動封鎖的確認改發到 General。解封後對方再傳訊息，會開新的話題。
 
 規則與類型檢查都在記憶體內進行，不增加 D1 用量。
 
-升級前套用 `0008_keyword_blocklist.sql`、`0009_block_notice.sql`、`0010_group_fallback.sql`、`0011_keyword_exemption.sql` 與 `0012_spam_filters.sql`；`0012` 預設開啟四種訊息類型的封鎖與 AI 判斷；`0011` 會把已被管理者回覆過的既有使用者設為免比對。原有的算術驗證已移除，舊的 `CAPTCHA_ENABLED` 變數會被忽略；舊資料欄位保留不刪。升級時仍在答題的使用者之後直接轉送，暫存的第一則訊息不再補送。
+升級前套用 `0008_keyword_blocklist.sql`、`0009_block_notice.sql`、`0010_group_fallback.sql`、`0011_keyword_exemption.sql`、`0012_spam_filters.sql` 與 `0013_ai_keywords.sql`；`0013` 新增 AI 黑名單並預設開啟 AI 加詞；`0012` 預設開啟四種訊息類型的封鎖與 AI 判斷；`0011` 會把已被管理者回覆過的既有使用者設為免比對。原有的算術驗證已移除，舊的 `CAPTCHA_ENABLED` 變數會被忽略；舊資料欄位保留不刪。升級時仍在答題的使用者之後直接轉送，暫存的第一則訊息不再補送。
 
 ### 資料與限制
 
-D1 保存路由所需的 User ID、顯示名稱／使用者名稱、話題／訊息 ID、語言偏好與處理狀態，不保存訊息文字或媒體本體。開啟 AI 判斷時，陌生人的文字會送到 Cloudflare Workers AI 判斷，同樣不寫入 D1。管理端會看到使用者基本資料，這不是匿名服務；話題也不是獨立閱讀權限，管理群組只應加入可信任成員。
+D1 保存路由所需的 User ID、顯示名稱／使用者名稱、話題／訊息 ID、語言偏好與處理狀態，不保存訊息文字或媒體本體。開啟 AI 判斷時，陌生人的文字會送到 Cloudflare Workers AI 判斷，全文同樣不寫入 D1；只有 AI 黑名單會保存從垃圾訊息挑出的短詞與來源 User ID。管理端會看到使用者基本資料，這不是匿名服務；話題也不是獨立閱讀權限，管理群組只應加入可信任成員。
 
 儲存資料由部署者管理；Bot 不提供使用者自行清除資料的功能。Telegram 兩端已有的聊天訊息與既有備份需另行管理。封鎖狀態保留至管理者解除；處理狀態不能替代真人收發測試。
 
@@ -378,16 +379,17 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 - **即ブロックするメッセージの種類**：投票／クイズ（`poll`）、チェックリスト（`checklist`）、ボタン付きメッセージ（`buttons`。多くは他の Bot 経由）、連絡先カード（`contact`）。既定ではすべて有効で、ボタンで切り替えます。
 - **正規表現ルール**：1件ずつ追加し（JavaScript の正規表現、最大30件、各200文字）、一覧の番号で削除します。全削除もできます。照合範囲はキーワードと同じで、小文字化・全角半角の統一・不可視文字の除去を行ってから照合するため、`加\s*[v微薇]` のような分割や言い換えの検出に向きます。ルールを設定できるのは管理者だけです。複雑すぎる正規表現は処理を遅くすることがあります。
 - **AI 判定**：上のルールに一致しなかった場合だけ、知らない相手のテキストやキャプションと表示名を [Workers AI](https://developers.cloudflare.com/workers-ai/)（`@cf/meta/llama-3.1-8b-instruct-fast`）で判定し、確信度がしきい値（既定65%）以上ならブロックします。ボタンで切り替え、しきい値は 65%・75%・85%・95% から選びます。Wrangler の設定に `"ai": { "binding": "AI" }` が必要で（設定例に含まれています）、バインドがなければ自動で無効になります。タイムアウト、エラー、無料枠超過のときはそのまま転送し、編集後のメッセージは判定しません。小さなモデルなので誤判定があり得ます。誤ってブロックした場合はブロック一覧で解除してください。メッセージ内容は Cloudflare の Workers AI で処理され、使用量は Workers AI の1日の無料枠に計上されます。
+- **AI ブロックリスト**：キーワードのブロックリストとは別の一覧で、追加できるのは AI だけ、管理者は削除と全削除ができます。AI 判定が確信度80%以上で知らない相手をブロックすると、もう一度 AI に尋ね、そのメッセージの原文か表示名から広告用の語を最大2つ追加します。以後その語に一致した知らない相手は、AI 判定を使わずにブロックします。短すぎる語、あいさつや日常語、英単語1語だけのもの、既存のキーワードで足りる語は追加しません。追加した語はブロック通知に表示します。削除した語を AI が再び追加することはなく、ユーザーのブロックを解除すると、そこから追加した語も削除します。最大100件で、超えると古いものから消えます。「AI による追加」はオフにでき（既定はオン）、オフでも一覧の語は引き続き有効です。
 
 ブロック（自動・手動とも）すると、そのユーザーのトピックを削除します。手動ブロックの確認は General に送ります。解除後に相手が再度送ると新しいトピックを作ります。
 
 ルールと種類の照合はメモリ内で行い、D1 の使用量は増えません。
 
-更新前に `0008_keyword_blocklist.sql`、`0009_block_notice.sql`、`0010_group_fallback.sql`、`0011_keyword_exemption.sql`、`0012_spam_filters.sql` を適用してください。`0012` は4種類のメッセージの即ブロックと AI 判定を既定で有効にします。`0011` は管理者がすでに返信したユーザーを照合対象から外します。従来の計算確認は削除し、古い `CAPTCHA_ENABLED` 変数は無視されます。古いデータ列は残します。更新時に回答待ちだったユーザーはその後そのまま転送され、一時保存された最初のメッセージは自動転送されません。
+更新前に `0008_keyword_blocklist.sql`、`0009_block_notice.sql`、`0010_group_fallback.sql`、`0011_keyword_exemption.sql`、`0012_spam_filters.sql`、`0013_ai_keywords.sql` を適用してください。`0013` は AI ブロックリストを追加し、AI による追加を既定でオンにします。`0012` は4種類のメッセージの即ブロックと AI 判定を既定で有効にします。`0011` は管理者がすでに返信したユーザーを照合対象から外します。従来の計算確認は削除し、古い `CAPTCHA_ENABLED` 変数は無視されます。古いデータ列は残します。更新時に回答待ちだったユーザーはその後そのまま転送され、一時保存された最初のメッセージは自動転送されません。
 
 ### データと制限
 
-D1 には転送に必要な User ID、表示名／ユーザー名、トピック／メッセージ ID、言語設定、処理状況を保存し、本文やメディア本体は保存しません。AI 判定を有効にすると、知らない相手のテキストは Cloudflare Workers AI に送って判定しますが、これも D1 には書き込みません。管理側にはユーザーの基本情報が表示され、匿名サービスではありません。トピックは独立した閲覧権限でもないため、管理グループには信頼できるメンバーだけを招待してください。
+D1 には転送に必要な User ID、表示名／ユーザー名、トピック／メッセージ ID、言語設定、処理状況を保存し、本文やメディア本体は保存しません。AI 判定を有効にすると、知らない相手のテキストは Cloudflare Workers AI に送って判定しますが、全文は D1 に書き込みません。AI ブロックリストには、スパムから選んだ短い語と元の User ID だけを保存します。管理側にはユーザーの基本情報が表示され、匿名サービスではありません。トピックは独立した閲覧権限でもないため、管理グループには信頼できるメンバーだけを招待してください。
 
 保存データはデプロイした管理者が管理し、ユーザー自身による消去機能はありません。Telegram の既存メッセージやバックアップは別途管理してください。ブロックは管理者が解除するまで保持します。処理状況の表示は実際の送受信テストの代わりにはなりません。
 
@@ -585,16 +587,17 @@ Like keywords, these rules only check users the admin has not replied to or unbl
 - **Message types blocked outright**: polls and quizzes (`poll`), checklists (`checklist`), messages with buttons (`buttons`, usually sent through another bot), and contact cards (`contact`), all on by default. Tap to switch each one.
 - **Regex rules**: add one at a time (JavaScript regex syntax; up to 30 rules of 200 characters), remove by list number, or clear all. Rules check the same fields as keywords, after lowercasing, unifying full/half width, and removing invisible characters, which suits split or disguised words such as `加\s*[v微薇]`. Only the admin sets rules; an overly complex regex can slow processing.
 - **AI check**: when none of the rules above matched, a stranger's text or caption and display name go to [Workers AI](https://developers.cloudflare.com/workers-ai/) (`@cf/meta/llama-3.1-8b-instruct-fast`), and the sender is blocked when the confidence reaches the threshold (65% by default). Tap to toggle it, and choose a threshold of 65%, 75%, 85%, or 95%. The Wrangler config needs `"ai": { "binding": "AI" }` (included in the example); without the binding the check is off. Timeouts, errors, or an exhausted free quota relay the message as usual, and edited messages are not checked again. A small model can be wrong; undo a false positive in the blocked list. Message content is processed by Cloudflare Workers AI, and usage counts toward its daily free allocation.
+- **AI blocklist**: a list separate from your keywords that only the AI writes; you can remove words or clear it. When the AI check blocks a stranger with 80% confidence or more, the AI is asked once more to pick up to 2 advertising terms found in that message or display name. Later strangers who match them are blocked without another AI check. Very short words, greetings and everyday words, single plain English words, and words your keywords already cover are refused. The block notice lists the words added. The AI never adds a removed word again, and unblocking someone removes the words learned from them. The list holds 100 words and drops the oldest when full. "AI adds words" can be switched off (on by default); listed words still block.
 
 Any block, automatic or manual, deletes the user's topic; a manual block is confirmed in General instead. If the user writes again after an unblock, a new topic is opened.
 
 Rule and type checks run in memory and add no D1 usage.
 
-Apply `0008_keyword_blocklist.sql`, `0009_block_notice.sql`, `0010_group_fallback.sql`, `0011_keyword_exemption.sql`, and `0012_spam_filters.sql` before upgrading. `0012` turns on blocking of the four message types and the AI check by default. `0011` exempts existing users the admin has already replied to. The arithmetic check was removed, and an old `CAPTCHA_ENABLED` variable is ignored. Old data columns are kept. Users still answering a question when you upgrade are relayed directly afterwards; their staged first message is not replayed.
+Apply `0008_keyword_blocklist.sql`, `0009_block_notice.sql`, `0010_group_fallback.sql`, `0011_keyword_exemption.sql`, `0012_spam_filters.sql`, and `0013_ai_keywords.sql` before upgrading. `0013` adds the AI blocklist, with AI additions on by default. `0012` turns on blocking of the four message types and the AI check by default. `0011` exempts existing users the admin has already replied to. The arithmetic check was removed, and an old `CAPTCHA_ENABLED` variable is ignored. Old data columns are kept. Users still answering a question when you upgrade are relayed directly afterwards; their staged first message is not replayed.
 
 ### Data and limits
 
-D1 stores routing-related User IDs, display names/usernames, topic/message IDs, language preferences, and processing state, not message text or media content. With the AI check on, strangers' text is sent to Cloudflare Workers AI for classification and is not written to D1 either. The admin sees basic user information; this is not an anonymous service. Topics are not separate read-access boundaries, so invite only trusted members to the admin group.
+D1 stores routing-related User IDs, display names/usernames, topic/message IDs, language preferences, and processing state, not message text or media content. With the AI check on, strangers' text is sent to Cloudflare Workers AI for classification and the full text is not written to D1 either; the AI blocklist stores only short terms picked from spam and the source User ID. The admin sees basic user information; this is not an anonymous service. Topics are not separate read-access boundaries, so invite only trusted members to the admin group.
 
 Stored data is managed by the deployment owner; there is no user self-service erasure. Existing Telegram messages and backups are managed separately. Blocks remain until the admin removes them. Relay status does not replace a real send-and-reply test.
 

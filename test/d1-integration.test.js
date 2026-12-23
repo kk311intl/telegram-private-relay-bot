@@ -740,6 +740,8 @@ test("ready 拒絕缺少新 migration 的 D1，套用後恢復", async () => {
     db.database.exec(readFileSync(new URL("../migrations/0011_keyword_exemption.sql", import.meta.url), "utf8"));
     assert.equal((await worker.fetch(request(), auditEnv(db))).status, 503);
     db.database.exec(readFileSync(new URL("../migrations/0012_spam_filters.sql", import.meta.url), "utf8"));
+    assert.equal((await worker.fetch(request(), auditEnv(db))).status, 503);
+    db.database.exec(readFileSync(new URL("../migrations/0013_ai_keywords.sql", import.meta.url), "utf8"));
     assert.equal((await worker.fetch(request(), auditEnv(db))).status, 200);
   } finally { db.close(); }
 });
@@ -1725,6 +1727,7 @@ test("三語管理選單只留 /start 入口，所有設定面板都能從按鈕
     for (const call of menus) for (const item of call.payload.commands) {
       assert.ok(item.command === "start" && item.description && !item.description.startsWith("menu_"));
     }
+    db.database.prepare("UPDATE bot_settings SET ai_keywords = ?").run(JSON.stringify([{ word: "收黑分", user: "9" }]));
     await processUpdate({ message: adminInput(11, "keywords_add", "詞", { language }) }, env);
     await processUpdate({ message: adminInput(12, "patterns_add", "x+", { language }) }, env);
     await processUpdate({ message: adminInput(13, "reply", "再見", { language }) }, env);
@@ -1750,7 +1753,7 @@ test("三語管理選單只留 /start 入口，所有設定面板都能從按鈕
       }
       if (data !== "m:main") assert.ok(panel.reply_markup.inline_keyboard.at(-1)[0].text.startsWith("↩️ "), data);
     }
-    assert.deepEqual([...seen].sort(), ["ai", "blocked", "filters", "help", "keywords", "keywords_clear", "main", "patterns_clear",
+    assert.deepEqual([...seen].sort(), ["ai", "blocked", "filters", "help", "keywords", "keywords_clear", "learned", "learned_clear", "main", "patterns_clear",
       "regex", "reply", "status", "types"].map((name) => `m:${name}`));
   });
 });
@@ -2180,6 +2183,80 @@ test("AI 判定達門檻才封鎖；低於門檻、失敗、關閉、回覆過�
   });
 });
 
+function learnEnv(db, words, confidence = 0.9) {
+  const runs = [];
+  return { runs, env: { ...auditEnv(db), AI: { run: async (model, input) => {
+    const learning = /keywords/.test(input.messages[0].content);
+    runs.push(learning ? "learn" : "judge");
+    if (learning && words instanceof Error) throw words;
+    return { response: learning ? JSON.stringify({ keywords: words }) : `{"is_spam": true, "confidence": ${confidence}}` };
+  } } } };
+}
+
+const aiEntries = async (db) => JSON.parse((await db.prepare("SELECT ai_keywords FROM bot_settings").first()).ai_keywords);
+const spamFrom = (id, messageId, text) => {
+  const message = userMessage(messageId, { text });
+  return { ...message, chat: { ...message.chat, id }, from: { ...message.from, id } };
+};
+
+test("AI 封鎖後把原文中的詞寫入 AI 黑名單，之後的人不必再問 AI；管理者可刪且 AI 不再加回", () => withDatabaseMock(async (db) => {
+  const { env, runs } = learnEnv(db, ["收黑分", "不在原文的詞", "你好朋友"]), calls = [];
+  globalThis.fetch = recordCalls(calls);
+  await processUpdate({ message: spamFrom(2, 20, "你好朋友 老王收黑分負號") }, env);
+  assert.deepEqual(await aiEntries(db), [{ word: "收黑分", user: "2" }]);
+  assert.ok(lastText(calls).includes(`${t("zh", "learnedAdded")}：<code>收黑分</code>`));
+  assert.deepEqual(await storedKeywords(db), []);
+
+  runs.length = 0;
+  await processUpdate({ message: spamFrom(3, 21, "長期收黑分") }, env);
+  assert.equal(await isBlocked(db, "3"), 1);
+  assert.deepEqual(runs, []);
+  assert.ok(lastText(calls).includes(`${t("zh", "matchedLearned")}：<code>收黑分</code>`));
+
+  await processUpdate({ callback_query: adminTap("m:learned") }, env);
+  const panel = calls.filter((call) => call.method === "editMessageText").at(-1).payload;
+  assert.deepEqual(buttonData(panel), ["s:learn:0", "i:learned_del", "m:learned_clear", "m:filters"]);
+  assert.ok(panel.text.includes("收黑分"));
+  // The AI writes at any moment; a removal typed earlier in the same second must still count.
+  await processUpdate({ message: adminInput(40, "learned_del", "收黑分") }, env);
+  assert.deepEqual(await aiEntries(db), [{ word: "收黑分", off: 1 }]);
+  await processUpdate({ message: spamFrom(4, 22, "還在收黑分") }, env);
+  assert.deepEqual(await aiEntries(db), [{ word: "收黑分", off: 1 }]);
+}));
+
+test("AI 黑名單可關閉寫入、清空；低信心度或 AI 出錯不加詞；解封會移除從該使用者學到的詞", () => withDatabaseMock(async (db) => {
+  const calls = [];
+  globalThis.fetch = recordCalls(calls);
+  await processUpdate({ message: spamFrom(2, 20, "收黑分一") }, learnEnv(db, ["收黑分"], 0.7).env);
+  await processUpdate({ message: spamFrom(3, 21, "收黑分二") }, learnEnv(db, new Error("quota")).env);
+  assert.deepEqual([await isBlocked(db, "2"), await isBlocked(db, "3"), await aiEntries(db)], [1, 1, []]);
+
+  const { env, runs } = learnEnv(db, ["收黑分"]);
+  await nextTick(); await processUpdate({ callback_query: adminTap("s:learn:0") }, env);
+  await processUpdate({ message: spamFrom(4, 22, "收黑分三") }, env);
+  assert.deepEqual([runs, await aiEntries(db)], [["judge"], []]);
+  await nextTick(); await processUpdate({ callback_query: adminTap("s:learn:1") }, env);
+  await processUpdate({ message: spamFrom(5, 23, "收黑分四") }, env);
+  assert.deepEqual(await aiEntries(db), [{ word: "收黑分", user: "5" }]);
+  await processUpdate({ message: adminMessage(41, "/unblock 5") }, env);
+  assert.deepEqual(await aiEntries(db), [{ word: "收黑分", off: 1 }]);
+
+  await processUpdate({ message: spamFrom(6, 24, "代辦假證件") }, learnEnv(db, ["辦假證"]).env);
+  await nextTick(); await processUpdate({ callback_query: adminTap("s:learned_clear:1") }, env);
+  assert.deepEqual((await aiEntries(db)).map((item) => [item.word, item.off]), [["收黑分", 1], ["辦假證", 1]]);
+  assert.ok(lastText(calls).startsWith(t("zh", "learnedEmpty")));
+}));
+
+test("AI 選詞過濾：太短、日常用語、單一英文字與過長的詞都不收", async () => {
+  const { isLearnableWord, parseLearnedWords } = await import("../src/index.js");
+  for (const word of ["收黑分", "老王收黑", "@spam_bot1", "quick loan"]) assert.equal(isLearnableWord(word), true, word);
+  for (const word of ["推广", "你好啊", "交易所", "hello world", "crypto", "12345", "a,b_cd", "词".repeat(21), "分 1"]) {
+    assert.equal(isLearnableWord(word), false, word);
+  }
+  assert.deepEqual(parseLearnedWords({ response: '好 {"keywords": ["收黑分", 3, " "]}' }), ["收黑分"]);
+  assert.deepEqual([parseLearnedWords(null), parseLearnedWords({ response: "{壞" })], [[], []]);
+});
+
 test("AI 判斷結果解析容錯", async () => {
   const { parseAiVerdict } = await import("../src/index.js");
   assert.equal(parseAiVerdict({ response: '{"is_spam": true, "confidence": 0.8}' }), 0.8);
@@ -2401,10 +2478,11 @@ test("清單面板在資料達到上限時仍不超過 Telegram 單則長度", (
     VALUES (?,?,?,?,1,?,1,1)`);
   for (let i = 0; i < 40; i += 1) insert.run(String(7000000000 + i), "名".repeat(64), "姓".repeat(64), "u".repeat(32),
     JSON.stringify({ kind: "pattern", detail: "規".repeat(200) }));
-  db.database.prepare("UPDATE bot_settings SET spam_patterns = ?, blocked_keywords = ?").run(
+  db.database.prepare("UPDATE bot_settings SET ai_keywords = ?, spam_patterns = ?, blocked_keywords = ?").run(
+    JSON.stringify(Array.from({ length: 100 }, (_, i) => ({ word: `${i}${"詞".repeat(17)}`, user: "1" }))),
     JSON.stringify(Array.from({ length: 30 }, (_, i) => `${i}${"a".repeat(190)}`)),
     JSON.stringify(Array.from({ length: 100 }, (_, i) => `${i}${"詞".repeat(27)}`)));
-  for (const language of ["zh", "ja", "en"]) for (const panel of ["m:blocked", "m:regex", "m:keywords"]) {
+  for (const language of ["zh", "ja", "en"]) for (const panel of ["m:blocked", "m:regex", "m:keywords", "m:learned"]) {
     await processUpdate({ callback_query: adminTap(panel) }, { ...auditEnv(db), BOT_LANGUAGE: language });
     const { text } = calls.filter((call) => call.method === "editMessageText").at(-1).payload;
     assert.ok(text.replace(/<[^>]+>/g, "").length <= 4096, `${language} ${panel} ${text.length}`);
