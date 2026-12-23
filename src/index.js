@@ -17,7 +17,7 @@ const BLOCKED_PAGE_SIZE = 20;
 const BLOCKED_NAME_WIDTH = 10;
 const BLOCKED_REASON_WIDTH = 16;
 const TOPIC_CARD_REFRESH_LIMIT = 10;
-const INPUT_WINDOW_SECONDS = 3600;
+const INPUT_WINDOW_SECONDS = 600;
 const AI_THRESHOLD_CHOICES = [65, 75, 85, 95];
 const GROUP_ALERT_SECONDS = 3600;
 const MAX_BLOCK_REPLY_LENGTH = 1000;
@@ -148,7 +148,7 @@ export default {
   },
 
   async scheduled(_event, env, ctx) {
-    ctx.waitUntil(Promise.all([cleanDatabase(env.BOT_DB), clearPrompts(env, INPUT_WINDOW_SECONDS)]));
+    ctx.waitUntil(cleanDatabase(env.BOT_DB));
   }
 };
 
@@ -200,9 +200,9 @@ async function processMessage(message, env) {
 }
 
 async function processAdminPrivateMessage(message, env) {
-  if (parseCommand(message.text)) await clearPrompts(env);
+  if (parseCommand(message.text)) await cancelInput(env);
   if (parseCommand(message.text) === "unblock") return processUnblockCommand(message, env);
-  if (parseCommand(message.text) && (!message.reply_to_message || promptedAction(message, env))) return openAdminMenu(message, env);
+  if (parseCommand(message.text) && !message.reply_to_message) return openAdminMenu(message, env);
   if (await processAdminInput(message, env)) return;
   // In topic mode, replies to messages relayed here while the admin group was unavailable still reach that user.
   return processDirectAdminReply(message, env, env.ADMIN_GROUP_ID ? "topicRequired" : "replyRequired");
@@ -619,7 +619,8 @@ const retireLearned = (entries, matches) =>
 function cacheSettings(env, list, row) {
   const patterns = readPatternList(row.spam_patterns);
   const entry = { list, normalized: list.map(normalizeKeyword), notify: row.block_notice !== 0,
-    reply: textOrNull(row.keyword_reply), manualReply: textOrNull(row.manual_block_reply),
+    reply: textOrNull(row.keyword_reply), replyOn: row.keyword_reply_on !== 0,
+    manualReply: textOrNull(row.manual_block_reply), manualReplyOn: row.manual_block_reply_on !== 0,
     patterns, compiled: patterns.map(compilePattern), types: readTypeList(row.blocked_types),
     ai: row.ai_filter !== 0, aiThreshold: Number(row.ai_threshold) || 65, learn: row.ai_learn !== 0,
     learned: readLearnedList(row.ai_keywords).filter((item) => !item.off).map((item) => item.word),
@@ -631,7 +632,8 @@ function cacheSettings(env, list, row) {
 async function readSettings(env) {
   const row = await env.BOT_DB.prepare(`
     SELECT blocked_keywords, keywords_message_id, block_notice, block_notice_message_id,
-      keyword_reply, keyword_reply_message_id, manual_block_reply, manual_block_reply_message_id,
+      keyword_reply, keyword_reply_message_id, keyword_reply_on,
+      manual_block_reply, manual_block_reply_message_id, manual_block_reply_on,
       spam_patterns, spam_patterns_message_id, blocked_types, blocked_types_message_id,
       ai_filter, ai_threshold, ai_message_id, ai_keywords, ai_keywords_message_id, ai_learn
     FROM bot_settings WHERE id = 1
@@ -854,7 +856,7 @@ async function autoBlock(message, reason, env) {
   // Best effort from here: the block is stored, and a retry must not block, reply or notify twice.
   const topicRemoved = await removeUserTopic(env, from.id).catch(() => false);
   const settings = await loadSettings(env);
-  await sendBlockReply(env, from.id, settings.reply);
+  await sendBlockReply(env, from.id, settings.replyOn && settings.reply);
   const learned = await learnFromSpam(message, reason, env).catch((error) => {
     console.log(JSON.stringify({ event: "ai_learn_failed", error: sanitizeError(error) }));
     return [];
@@ -940,57 +942,47 @@ async function updateListSetting(env, name, order, change) {
   throw new RetryableError("設定同時被修改，稍後重試");
 }
 
-// What the admin types as a reply to a prompt, and the panel shown afterwards.
+// What the admin can be asked to type, and the panel shown afterwards.
 const INPUT_PANELS = { keywords_add: "keywords", keywords_del: "keywords", patterns_add: "regex", patterns_del: "regex",
   learned_del: "learned", reply: "reply", manual_reply: "reply" };
 
-function promptedAction(message, env) {
-  const prompt = message.reply_to_message;
-  if (!prompt?.from?.is_bot) return undefined;
-  return Object.keys(INPUT_PANELS).find((action) => prompt.text === t(env.BOT_LANGUAGE, `ask_${action}`));
-}
+const topicOf = (message) => message.is_topic_message ? message.message_thread_id : 0;
 
-async function sendPrompt(env, message, action) {
-  const sent = await telegram(env, "sendMessage", {
-    ...replyTarget(message), text: t(env.BOT_LANGUAGE, `ask_${action}`), reply_markup: { force_reply: true }
+// The tapped panel turns into the prompt, and the admin's next message in that chat is the value. Telegram's
+// force_reply is avoided: apps keep the input box in reply mode even after the prompt is deleted.
+async function askForInput(env, message, action) {
+  await editIgnoringUnchanged(env, "editMessageText", {
+    chat_id: message.chat.id, message_id: message.message_id, text: t(env.BOT_LANGUAGE, `ask_${action}`),
+    reply_markup: { inline_keyboard: [[{ text: `↩️ ${t(env.BOT_LANGUAGE, "back")}`, callback_data: `m:${INPUT_PANELS[action]}` }]] }
   });
-  await env.BOT_DB.prepare("UPDATE bot_settings SET input_prompts = input_prompts || ? WHERE id = 1")
-    .bind(`${message.chat.id}:${sent.message_id}:${Math.floor(Date.now() / 1000)} `).run();
+  await env.BOT_DB.prepare("UPDATE bot_settings SET input_prompts = ? WHERE id = 1")
+    .bind([message.chat.id, topicOf(message), message.message_id, Math.floor(Date.now() / 1000), action].join(":")).run();
 }
 
-// An open prompt keeps the admin's input box in reply mode, so it is deleted once answered or left behind.
-// Failures never block the admin's action; prompts that could still be deleted later stay recorded.
-async function clearPrompts(env, minAge = 0) {
+// Best effort: the menu has to open even while the database is unavailable.
+async function cancelInput(env) {
   try {
-    const row = await env.BOT_DB.prepare("SELECT input_prompts FROM bot_settings WHERE id = 1").first();
-    const latest = Math.floor(Date.now() / 1000) - minAge;
-    for (const entry of (row?.input_prompts || "").split(" ").filter(Boolean)) {
-      const [chatId, messageId, sentAt] = entry.split(":");
-      if (Number(sentAt) > latest) continue;
-      await telegram(env, "deleteMessage", { chat_id: chatId, message_id: Number(messageId) }).catch((error) => {
-        if (error.retryable) throw error;
-      });
-      await env.BOT_DB.prepare("UPDATE bot_settings SET input_prompts = replace(input_prompts, ?, '') WHERE id = 1")
-        .bind(`${entry} `).run();
-    }
+    await env.BOT_DB.prepare("UPDATE bot_settings SET input_prompts = '' WHERE id = 1 AND input_prompts <> ''").run();
   } catch (error) {
-    console.log(JSON.stringify({ event: "prompt_cleanup_failed", error: sanitizeError(error) }));
+    console.log(JSON.stringify({ event: "input_cancel_failed", error: sanitizeError(error) }));
   }
 }
 
 async function processAdminInput(message, env) {
-  const action = promptedAction(message, env);
-  if (!action) return false;
-  // The bot also relays users' messages, so a relayed copy of the prompt text is not a prompt.
-  const relayed = await env.BOT_DB.prepare("SELECT 1 AS ok FROM message_map WHERE target_chat_id = ? AND target_message_id = ?")
-    .bind(String(message.chat.id), message.reply_to_message.message_id).first();
-  if (relayed) return false;
+  const pending = (await env.BOT_DB.prepare("SELECT input_prompts FROM bot_settings WHERE id = 1").first())?.input_prompts;
+  if (!pending) return false;
+  const [chatId, topicId, promptId, askedAt, action] = pending.split(":");
+  if (chatId !== String(message.chat.id) || Number(topicId) !== topicOf(message) || !Object.hasOwn(INPUT_PANELS, action)) return false;
+  // A reply to anything else is meant for that message. Inside a topic, Telegram marks plain messages as replies to its start.
+  const repliedTo = message.reply_to_message?.message_id;
+  if (repliedTo && repliedTo !== Number(promptId) && repliedTo !== topicOf(message)) return false;
   const value = message.text?.trim();
-  const notice = message.date - message.reply_to_message.date > INPUT_WINDOW_SECONDS ? t(env.BOT_LANGUAGE, "inputExpired")
+  const notice = message.date - Number(askedAt) > INPUT_WINDOW_SECONDS ? t(env.BOT_LANGUAGE, "inputExpired")
     : !value ? t(env.BOT_LANGUAGE, "inputTextOnly")
       : await saveAdminInput(action, value, commandOrder(message, env), env);
   await sendPanel(env, message, INPUT_PANELS[action], notice);
-  await clearPrompts(env);
+  await env.BOT_DB.prepare("UPDATE bot_settings SET input_prompts = '' WHERE id = 1 AND input_prompts = ?").bind(pending).run();
+  await telegram(env, "deleteMessage", { chat_id: message.chat.id, message_id: Number(promptId) }).catch(() => {});
   return true;
 }
 
@@ -1001,7 +993,8 @@ async function saveAdminInput(action, value, order, env) {
     if (Array.from(value).length > MAX_BLOCK_REPLY_LENGTH) {
       return t(language, "blockReplyLimit").replace("{max}", MAX_BLOCK_REPLY_LENGTH);
     }
-    await saveSetting(env, REPLY_COLUMNS[action], value, order);
+    // New text also switches the reply on.
+    await saveSetting(env, REPLY_COLUMNS[action], value, order, `, ${REPLY_COLUMNS[action]}_on = 1`);
     return undefined;
   }
   const [name, mode] = action.split("_");
@@ -1058,22 +1051,23 @@ function keywordsText(list, language) {
 const REPLY_COLUMNS = { reply: "keyword_reply", manual_reply: "manual_block_reply" };
 const SETTING_ORDER = { block_notice: "block_notice_message_id", ai_filter: "ai_message_id", ai_threshold: "ai_message_id",
   ai_learn: "ai_message_id",
-  keyword_reply: "keyword_reply_message_id", manual_block_reply: "manual_block_reply_message_id" };
+  keyword_reply: "keyword_reply_message_id", keyword_reply_on: "keyword_reply_message_id",
+  manual_block_reply: "manual_block_reply_message_id", manual_block_reply_on: "manual_block_reply_message_id" };
 
 // Older or retried changes never overwrite a newer setting.
-async function saveSetting(env, column, value, order) {
+async function saveSetting(env, column, value, order, also = "") {
   const orderColumn = SETTING_ORDER[column];
   await env.BOT_DB.prepare(`
-    UPDATE bot_settings SET ${column} = ?, ${orderColumn} = ? WHERE id = 1 AND ${orderColumn} < ?
+    UPDATE bot_settings SET ${column} = ?${also}, ${orderColumn} = ? WHERE id = 1 AND ${orderColumn} < ?
   `).bind(value, order, order).run();
   return refreshSettings(env);
 }
 
-function blockReplyText({ reply, manualReply }, language) {
+function blockReplyText({ reply, replyOn, manualReply, manualReplyOn }, language) {
   return [
-    reply ? `${t(language, "blockReplyCurrent")}\n${reply}` : t(language, "blockReplyEmpty"),
+    reply ? `${t(language, replyOn ? "blockReplyCurrent" : "blockReplyPaused")}\n${reply}` : t(language, "blockReplyEmpty"),
     "",
-    manualReply ? `${t(language, "manualReplyCurrent")}\n${manualReply}` : t(language, "manualReplyEmpty"),
+    manualReply ? `${t(language, manualReplyOn ? "manualReplyCurrent" : "manualReplyPaused")}\n${manualReply}` : t(language, "manualReplyEmpty"),
     "",
     t(language, "blockReplyControls")
   ].join("\n");
@@ -1175,9 +1169,10 @@ async function buildPanel(name, env, page = 0) {
     } else if (name === "reply") {
       text = blockReplyText(settings, language);
       rows.push([button(`✏️ ${say("editReply")}`, "i:reply"), button(`✏️ ${say("editManualReply")}`, "i:manual_reply")]);
-      const clear = [settings.reply && button(`🗑 ${say("clearReply")}`, "s:reply:0"),
-        settings.manualReply && button(`🗑 ${say("clearManualReply")}`, "s:manual_reply:0")].filter(Boolean);
-      if (clear.length) rows.push(clear);
+      const toggle = (key, on, data) => button(withValue(on ? "🔔" : "🔕", key, say(on ? "filterOn" : "filterOff")), `s:${data}:${on ? 0 : 1}`);
+      const switches = [settings.reply && toggle("replySwitch", settings.replyOn, "reply"),
+        settings.manualReply && toggle("manualReplySwitch", settings.manualReplyOn, "manual_reply")].filter(Boolean);
+      if (switches.length) rows.push(switches);
     }
   }
   if (PANEL_BACK[name]) rows.push([button(`↩️ ${say("back")}`, `m:${PANEL_BACK[name]}`)]);
@@ -1218,15 +1213,15 @@ async function processAdminCallback(query, env) {
   if (chatId !== String(env.ADMIN_USER_ID) && (!env.ADMIN_GROUP_ID || chatId !== String(env.ADMIN_GROUP_ID))) return answer();
   let toast;
   try {
-    await clearPrompts(env);
     const [kind, action, value] = query.data.split(":");
+    if (kind !== "i") await cancelInput(env);
     const place = { chat_id: query.message.chat.id, message_id: query.message.message_id };
     const showPanel = async (name, number) => {
       if (!Object.hasOwn(PANEL_BACK, name)) return;
       await editIgnoringUnchanged(env, "editMessageText", { ...place, ...await buildPanel(name, env, Number(number) || 0) });
     };
     if (kind === "u") toast = await runUserButton(action, value, place, env);
-    else if (kind === "i" && Object.hasOwn(INPUT_PANELS, action)) await sendPrompt(env, query.message, action);
+    else if (kind === "i" && Object.hasOwn(INPUT_PANELS, action)) await askForInput(env, query.message, action);
     else if (kind === "m") await showPanel(action, value);
     else if (kind === "s") await showPanel(await runSettingButton(action, value, env));
   } catch (error) {
@@ -1257,7 +1252,7 @@ async function runSettingButton(action, value, env) {
     return PANEL_BACK[action];
   }
   if (Object.hasOwn(REPLY_COLUMNS, action)) {
-    await saveSetting(env, REPLY_COLUMNS[action], null, order);
+    await saveSetting(env, `${REPLY_COLUMNS[action]}_on`, on ? 1 : 0, order);
     return "reply";
   }
   if (action === "ai") await saveSetting(env, "ai_filter", on ? 1 : 0, order);
@@ -1477,7 +1472,7 @@ function buildDirectUserStatus(user, language) {
 
 async function processAdminTopicMessage(message, env) {
   if (String(message.from?.id) !== String(env.ADMIN_USER_ID)) return;
-  if (parseCommand(message.text)) await clearPrompts(env);
+  if (parseCommand(message.text)) await cancelInput(env);
   if (parseCommand(message.text) === "unblock") return processUnblockCommand(message, env);
   if (parseCommand(message.text)) {
     const user = message.message_thread_id && message.is_topic_message !== false
@@ -1486,15 +1481,18 @@ async function processAdminTopicMessage(message, env) {
     await configureAdminMenu(env);
     return sendUserCard(message, user, env);
   }
-  if (await processAdminInput(message, env)) return;
 
   if (!message.message_thread_id || message.is_topic_message === false) {
+    if (await processAdminInput(message, env)) return;
     return sendAdminReplyHint(message, env, "topicRequired");
   }
   if (await getMessageMap(env.BOT_DB, String(message.chat.id), message.message_id)) return;
 
   const user = await getUserByTopic(env.BOT_DB, message.message_thread_id);
-  if (!user) return sendAdminReplyHint(message, env, "replyUnavailable");
+  if (!user) {
+    if (await processAdminInput(message, env)) return;
+    return sendAdminReplyHint(message, env, "replyUnavailable");
+  }
 
   if (message.media_group_id) {
     const queued = await enqueueMediaMessage(
@@ -1552,7 +1550,8 @@ async function blockUser(user, env) {
   `).bind(JSON.stringify({ kind: "manual" }), Math.floor(Date.now() / 1000), user.user_id).run();
   // Only the update that made the change replies, so retries reply once.
   if (Number(result.meta?.changes || 0) === 1) {
-    await sendBlockReply(env, user.user_id, (await loadSettings(env)).manualReply);
+    const settings = await loadSettings(env);
+    await sendBlockReply(env, user.user_id, settings.manualReplyOn && settings.manualReply);
   }
   // Blocking again also removes a topic left from an older block or a failed deletion.
   if (!await removeUserTopic(env, user.user_id).catch(() => false)) return false;
@@ -1593,7 +1592,8 @@ async function processEditedMessage(message, env) {
     "SELECT target_chat_id, target_message_id, user_id FROM message_map WHERE source_chat_id = ? AND source_message_id = ?"
   ).bind(chatId, message.message_id).first();
   if (!mapping) {
-    if (parseCommand(message.text) || promptedAction(message, env)) return;
+    // Commands and typed settings are never relayed; neither is anything the admin writes outside a topic.
+    if (parseCommand(message.text) || (isAdminTopicEdit && !message.message_thread_id)) return;
     // Only an admitted message can still be saving its route. Rate-limited, expired or not-yet-relayed
     // originals have nothing to sync (a late relay copies the edited content anyway), so skip the retries.
     if (isUserEdit && !(await env.BOT_DB.prepare(`
@@ -2439,6 +2439,7 @@ async function readiness(env) {
           AND ai_filter IN (0, 1) AND ai_threshold BETWEEN 50 AND 99 AND ai_message_id >= 0
           AND ai_keywords IS NOT NULL AND ai_keywords_message_id >= 0 AND ai_learn IN (0, 1)
           AND input_prompts IS NOT NULL
+          AND keyword_reply_on IN (0, 1) AND manual_block_reply_on IN (0, 1)
           AND manual_block_reply_message_id >= 0) AS settings_ok
     `).first();
     if (schema?.settings_ok !== 1) throw new Error("反垃圾設定遺失");

@@ -136,7 +136,7 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 - **封鎖與關閉話題**：按鈕在每個話題開頭的使用者資訊下方；私訊模式則在每位使用者的資訊下方。較早開的話題沒有按鈕時，開啟一次管理選單，就會替最近 10 個未封鎖的話題補上。封鎖要再按一次確認。
 - **解除封鎖**：在封鎖清單點一下對方的 ID 複製，再於私訊或管理群組任一處傳送 `/unblock USER_ID`；也可點封鎖通知上的按鈕。這個指令不列在輸入框旁的選單。
 - **開關類設定**：通知、訊息類型、AI 與門檻直接點按鈕切換。
-- **需要打字的設定**：關鍵字、正則與回覆文字，點按鈕後 Bot 會傳一則提示，**回覆那則提示**輸入內容即可，一小時內有效。回覆後，或改點其他按鈕、傳送指令時，提示會自動刪除。
+- **需要打字的設定**：關鍵字、正則與回覆文字，點按鈕後選單會變成輸入提示，**直接傳送內容**即可（不必回覆），10 分鐘內有效。按「返回」、改點其他按鈕或傳送指令就會取消。
 
 按鈕與輸入只接受管理者操作。
 
@@ -162,7 +162,7 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 
 黑名單只擋陌生人：管理者回覆過某位使用者（話題或私訊回覆送達對方）之後，或解除過封鎖的使用者，之後的訊息不再比對關鍵字，避免正常對話中提到相同字詞時被誤封。手動封鎖不受影響。
 
-封鎖預設不回覆對方。在「過濾設定 → 封鎖回覆」可分別設定自動封鎖與手動封鎖當下回給對方的一則訊息（可多行，最多 1000 字，例如嘲諷或說明），也可關閉；設定保存在 D1。
+封鎖預設不回覆對方。在「過濾設定 → 封鎖回覆」可分別設定自動封鎖與手動封鎖當下回給對方的一則訊息（可多行，最多 1000 字，例如嘲諷或說明），並可各自開關；關閉時保留內容，重新輸入內容會自動開啟；設定保存在 D1。
 
 ### 其他反垃圾規則
 
@@ -177,7 +177,7 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 
 規則與類型檢查都在記憶體內進行，不增加 D1 用量。
 
-升級前套用 `0008_keyword_blocklist.sql`、`0009_block_notice.sql`、`0010_group_fallback.sql`、`0011_keyword_exemption.sql`、`0012_spam_filters.sql`、`0013_ai_keywords.sql` 與 `0014_input_prompts.sql`；`0014` 記錄未回覆的輸入提示以便刪除；`0013` 新增 AI 黑名單並預設開啟 AI 加詞；`0012` 預設開啟四種訊息類型的封鎖與 AI 判斷；`0011` 會把已被管理者回覆過的既有使用者設為免比對。原有的算術驗證已移除，舊的 `CAPTCHA_ENABLED` 變數會被忽略；舊資料欄位保留不刪。升級時仍在答題的使用者之後直接轉送，暫存的第一則訊息不再補送。
+升級前套用 `0008_keyword_blocklist.sql`、`0009_block_notice.sql`、`0010_group_fallback.sql`、`0011_keyword_exemption.sql`、`0012_spam_filters.sql`、`0013_ai_keywords.sql`、`0014_input_prompts.sql` 與 `0015_block_reply_switch.sql`；`0015` 新增封鎖回覆的開關，既有內容維持開啟；`0014` 記錄正在等待輸入的設定；`0013` 新增 AI 黑名單並預設開啟 AI 加詞；`0012` 預設開啟四種訊息類型的封鎖與 AI 判斷；`0011` 會把已被管理者回覆過的既有使用者設為免比對。原有的算術驗證已移除，舊的 `CAPTCHA_ENABLED` 變數會被忽略；舊資料欄位保留不刪。升級時仍在答題的使用者之後直接轉送，暫存的第一則訊息不再補送。
 
 ### 資料與限制
 
@@ -344,7 +344,7 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 - **ブロックとトピックを閉じる**：ボタンは各トピック先頭のユーザー情報の下にあります。個別チャットモードでは各ユーザー情報の下にあります。以前のトピックにボタンがない場合は、管理メニューを一度開くと、ブロックしていない直近10件に追加します。ブロックは確認のためもう一度押します。
 - **ブロック解除**：ブロック一覧で相手の ID をタップしてコピーし、個別チャットか管理グループのどこかで `/unblock USER_ID` を送ります。ブロック通知のボタンも使えます。このコマンドは入力欄横のメニューには表示しません。
 - **切り替え式の設定**：通知、メッセージの種類、AI としきい値はボタンで切り替えます。
-- **入力が必要な設定**：キーワード、正規表現、返信文は、ボタンを押すと Bot が案内を送るので、**その案内に返信**して入力します。1時間以内に返信してください。返信後、または別のボタンやコマンドを使うと、案内は自動で削除されます。
+- **入力が必要な設定**：キーワード、正規表現、返信文は、ボタンを押すとメニューが入力案内に変わるので、**そのまま内容を送信**します（返信は不要）。10分以内に送信してください。「戻る」、別のボタン、コマンドで取り消せます。
 
 ボタンと入力を使えるのは管理者だけです。
 
@@ -370,7 +370,7 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 
 ブロックリストは見知らぬ相手だけに適用します。管理者が一度返信した（トピックまたは個別チャットの返信が相手に届いた）ユーザーと、手動で解除したユーザーは、以後キーワードを照合しません。通常の会話で同じ語に触れても誤ってブロックされないためです。手動ブロックは変わりません。
 
-ブロック時は既定で相手に返信しません。「フィルター設定 → ブロック時の返信」で、自動ブロックと手動ブロックそれぞれについて、ブロック時に一度だけ送る返信（複数行可、最大1000文字。皮肉や説明など）を設定でき、オフにも戻せます。設定は D1 に保存されます。
+ブロック時は既定で相手に返信しません。「フィルター設定 → ブロック時の返信」で、自動ブロックと手動ブロックそれぞれについて、ブロック時に一度だけ送る返信（複数行可、最大1000文字。皮肉や説明など）を設定でき、それぞれオン・オフを切り替えられます。オフにしても内容は残り、新しい内容を入力するとオンになります。設定は D1 に保存されます。
 
 ### その他のスパム対策
 
@@ -385,7 +385,7 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 
 ルールと種類の照合はメモリ内で行い、D1 の使用量は増えません。
 
-更新前に `0008_keyword_blocklist.sql`、`0009_block_notice.sql`、`0010_group_fallback.sql`、`0011_keyword_exemption.sql`、`0012_spam_filters.sql`、`0013_ai_keywords.sql`、`0014_input_prompts.sql` を適用してください。`0014` は未返信の入力案内を記録し、後で削除できるようにします。`0013` は AI ブロックリストを追加し、AI による追加を既定でオンにします。`0012` は4種類のメッセージの即ブロックと AI 判定を既定で有効にします。`0011` は管理者がすでに返信したユーザーを照合対象から外します。従来の計算確認は削除し、古い `CAPTCHA_ENABLED` 変数は無視されます。古いデータ列は残します。更新時に回答待ちだったユーザーはその後そのまま転送され、一時保存された最初のメッセージは自動転送されません。
+更新前に `0008_keyword_blocklist.sql`、`0009_block_notice.sql`、`0010_group_fallback.sql`、`0011_keyword_exemption.sql`、`0012_spam_filters.sql`、`0013_ai_keywords.sql`、`0014_input_prompts.sql`、`0015_block_reply_switch.sql` を適用してください。`0015` はブロック時の返信のオン・オフを追加し、既存の内容はオンのままです。`0014` は入力待ちの設定を記録します。`0013` は AI ブロックリストを追加し、AI による追加を既定でオンにします。`0012` は4種類のメッセージの即ブロックと AI 判定を既定で有効にします。`0011` は管理者がすでに返信したユーザーを照合対象から外します。従来の計算確認は削除し、古い `CAPTCHA_ENABLED` 変数は無視されます。古いデータ列は残します。更新時に回答待ちだったユーザーはその後そのまま転送され、一時保存された最初のメッセージは自動転送されません。
 
 ### データと制限
 
@@ -552,7 +552,7 @@ Apart from `/unblock USER_ID`, everything is done with the buttons from `/start`
 - **Block and close**: the buttons are under the user card at the top of each topic, or under each user card in private-chat mode. If an older topic has none, open the admin menu once; it adds them to the 10 most recent topics of unblocked users. Blocking asks for a second tap.
 - **Unblock**: in the blocked list, tap the person's ID to copy it, then send `/unblock USER_ID` in private chat or anywhere in the admin group; or tap the button on the block notice. This command is not listed in the menu next to the input box.
 - **Switches**: notices, message types, the AI check, and its threshold change with a tap.
-- **Settings you type**: for keywords, regex rules, and reply texts, the bot sends a prompt after you tap the button; **reply to that prompt** with the value within an hour. The prompt is deleted once you reply, tap another button, or send a command.
+- **Settings you type**: for keywords, regex rules, and reply texts, the menu turns into a prompt after you tap the button; **just send the value** within 10 minutes, no reply needed. Back, any other button, or a command cancels it.
 
 Only the admin can use the buttons and prompts.
 
@@ -578,7 +578,7 @@ Usage: each warm Worker caches the list in memory for one minute, so normal mess
 
 The blocklist only applies to strangers. Once the admin has replied to a user (a topic or private reply reached them), or has lifted a block, that user's later messages are no longer checked, so a normal conversation that mentions the same words is not blocked by mistake. Manual blocks are unaffected.
 
-By default a blocked user gets no reply. Under Filter settings → Block replies the admin can set separate replies for automatic and manual blocks, sent once at the moment of the block (multiple lines, up to 1000 characters; a taunt or an explanation, for example), or turn them off; the settings are stored in D1.
+By default a blocked user gets no reply. Under Filter settings → Block replies the admin can set separate replies for automatic and manual blocks, sent once at the moment of the block (multiple lines, up to 1000 characters; a taunt or an explanation, for example) and switch each on or off. Switching off keeps the text, and entering new text switches it on; the settings are stored in D1.
 
 ### Other anti-spam rules
 
@@ -593,7 +593,7 @@ Any block, automatic or manual, deletes the user's topic; a manual block is conf
 
 Rule and type checks run in memory and add no D1 usage.
 
-Apply `0008_keyword_blocklist.sql`, `0009_block_notice.sql`, `0010_group_fallback.sql`, `0011_keyword_exemption.sql`, `0012_spam_filters.sql`, `0013_ai_keywords.sql`, and `0014_input_prompts.sql` before upgrading. `0014` records unanswered input prompts so they can be deleted. `0013` adds the AI blocklist, with AI additions on by default. `0012` turns on blocking of the four message types and the AI check by default. `0011` exempts existing users the admin has already replied to. The arithmetic check was removed, and an old `CAPTCHA_ENABLED` variable is ignored. Old data columns are kept. Users still answering a question when you upgrade are relayed directly afterwards; their staged first message is not replayed.
+Apply `0008_keyword_blocklist.sql`, `0009_block_notice.sql`, `0010_group_fallback.sql`, `0011_keyword_exemption.sql`, `0012_spam_filters.sql`, `0013_ai_keywords.sql`, `0014_input_prompts.sql`, and `0015_block_reply_switch.sql` before upgrading. `0015` adds on/off switches for block replies, leaving existing replies on. `0014` records which setting is waiting for input. `0013` adds the AI blocklist, with AI additions on by default. `0012` turns on blocking of the four message types and the AI check by default. `0011` exempts existing users the admin has already replied to. The arithmetic check was removed, and an old `CAPTCHA_ENABLED` variable is ignored. Old data columns are kept. Users still answering a question when you upgrade are relayed directly afterwards; their staged first message is not replayed.
 
 ### Data and limits
 
