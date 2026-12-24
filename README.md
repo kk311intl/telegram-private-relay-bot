@@ -136,7 +136,7 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 - **封鎖與關閉話題**：按鈕在每個話題開頭的使用者資訊下方；私訊模式則在每位使用者的資訊下方。較早開的話題沒有按鈕時，開啟一次管理選單，就會替最近 10 個未封鎖的話題補上。封鎖要再按一次確認。
 - **解除封鎖**：在封鎖清單點一下對方的 ID 複製，再於私訊或管理群組任一處傳送 `/unblock USER_ID`；也可點封鎖通知上的按鈕。這個指令不列在輸入框旁的選單。
 - **開關類設定**：通知、訊息類型、AI 與門檻直接點按鈕切換。
-- **需要打字的設定**：關鍵字、正則、回覆文字、自訂文字與題目，點按鈕後選單會變成輸入提示，**直接傳送內容**即可（不必回覆），10 分鐘內有效。按「返回」、改點其他按鈕或傳送指令就會取消。
+- **需要打字的設定**：關鍵字、正則、回覆文字與自訂文字，點按鈕後選單會變成輸入提示，**直接傳送內容**即可（不必回覆），10 分鐘內有效。按「返回」、改點其他按鈕或傳送指令就會取消。
 
 按鈕與輸入只接受管理者操作。
 
@@ -159,11 +159,10 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 
 <a id="zh-quiz"></a>
 
-**答題驗證**（預設關閉）：開啟後，第一次傳訊的人要先答對問題，才能聯絡管理者。
+**答題驗證**（預設關閉）：開啟後，第一次傳訊的人要先答對一題兩位數加法，才能聯絡管理者。題目隨機產生，選單只有開關。
 
-- 預設是隨機加法題。也可以自訂一個題目：最後一行是答案，多個用逗號分隔，答對任一個就通過，不分大小寫與全半形。
 - 答錯一次就自動封鎖，和其他自動封鎖一樣會發封鎖通知與封鎖回覆；題目會先提醒對方。誤封時在封鎖清單解除，之後不用再答題。
-- 題目送出後 5 秒內傳來的其他文字不算作答（通常是對方還沒看到題目）；圖片等非文字訊息也不算。題目 10 分鐘內有效，逾時換一題。答題途中管理者改了自訂設定，或題目沒有成功送達時，會重新出題，不封鎖。
+- 題目送出後 5 秒內傳來的其他文字不算作答（通常是對方還沒看到題目）；圖片等非文字訊息也不算。題目 10 分鐘內有效，逾時換一題。題目沒有成功送達時會重新出題，不封鎖。
 - 答對前的訊息不轉送也不保存，答對後請對方重新傳送。
 - 已轉送過訊息、管理者回覆過或解除過封鎖的人不用回答。
 - 答對前仍會比對關鍵字、AI 黑名單與正則，命中就封鎖；訊息類型與 AI 判斷在答對後才檢查，可減少 AI 用量。
@@ -191,7 +190,7 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 - **直接封鎖的訊息類型**：投票／測驗（`poll`）、待辦清單（`checklist`）、帶按鈕的訊息（`buttons`，通常經由其他 Bot 發出）、聯絡人名片（`contact`），預設全部開啟，點按鈕切換。
 - **正則規則**：一次加一條（JavaScript 正則語法，最多 30 條、每條 200 字），依清單編號移除，也可全部清空。比對範圍和關鍵字相同，比對前已轉小寫、統一全半形並去除不可見字元，適合抓拆字或變形，例如 `加\s*[v微薇]`。規則只由管理者設定；過於複雜的正則可能拖慢處理。
 - **AI 判斷**：上述規則都沒命中時，把陌生人的文字或說明連同顯示名稱交給 [Workers AI](https://developers.cloudflare.com/workers-ai/)（`@cf/meta/llama-3.1-8b-instruct-fast`）判斷，信心度達門檻（預設 65%）就封鎖。用按鈕開關，門檻可選 65%、75%、85%、95%。Wrangler 設定須綁定 `"ai": { "binding": "AI" }`（範例已包含），沒綁定時自動停用。逾時、錯誤或免費額度用完時照常轉送；編輯過的訊息不再判斷。小模型可能誤判，誤封時在封鎖清單解除。訊息內容會送到 Cloudflare 的 Workers AI 處理，用量計入 Workers AI 的每日免費額度。
-- **AI 黑名單**：獨立於關鍵字黑名單，只有 AI 能寫入，管理者可以刪除或清空。AI 判斷以 80% 以上信心度封鎖陌生人時，會再問一次 AI，從那則訊息的原文或顯示名稱挑最多 2 個廣告用詞加入；之後的陌生人命中這些詞就直接封鎖，不必再用 AI 判斷。太短的詞、問候與日常用語、單一英文單字、既有關鍵字已涵蓋的詞不收。封鎖通知會列出新加的詞。刪掉的詞 AI 不會再加；解除封鎖某人時，從他學到的詞也會移除。最多 100 個，滿了淘汰最舊的。「AI 自動加詞」可關閉（預設開啟），關閉後名單內的詞仍會攔截。
+- **AI 黑名單**：獨立於關鍵字黑名單，只有 AI 能寫入，管理者可以刪除或清空。AI 判斷以 80% 以上信心度封鎖陌生人時，會再問一次 AI，從那則訊息的原文或顯示名稱挑最多 2 個廣告片語加入（通常 4 到 10 字）；之後的陌生人命中這些詞就直接封鎖，不必再用 AI 判斷。太短的詞、問候與日常用語、「长期合作」這類一般商業用語、單一英文單字、既有關鍵字已涵蓋的詞不收。封鎖通知會列出新加的詞。刪掉的詞 AI 不會再加；解除封鎖某人時，從他學到的詞也會移除。最多 100 個，滿了淘汰最舊的。「AI 自動加詞」可關閉（預設開啟），關閉後名單內的詞仍會攔截。
 
 任何封鎖（自動或手動）都會刪除該使用者的話題；手動封鎖的確認改發到 General。解封後對方再傳訊息，會開新的話題。
 
@@ -364,7 +363,7 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 - **ブロックとトピックを閉じる**：ボタンは各トピック先頭のユーザー情報の下にあります。個別チャットモードでは各ユーザー情報の下にあります。以前のトピックにボタンがない場合は、管理メニューを一度開くと、ブロックしていない直近10件に追加します。ブロックは確認のためもう一度押します。
 - **ブロック解除**：ブロック一覧で相手の ID をタップしてコピーし、個別チャットか管理グループのどこかで `/unblock USER_ID` を送ります。ブロック通知のボタンも使えます。このコマンドは入力欄横のメニューには表示しません。
 - **切り替え式の設定**：通知、メッセージの種類、AI としきい値はボタンで切り替えます。
-- **入力が必要な設定**：キーワード、正規表現、返信文、カスタムの案内、質問は、ボタンを押すとメニューが入力案内に変わるので、**そのまま内容を送信**します（返信は不要）。10分以内に送信してください。「戻る」、別のボタン、コマンドで取り消せます。
+- **入力が必要な設定**：キーワード、正規表現、返信文、カスタムの案内は、ボタンを押すとメニューが入力案内に変わるので、**そのまま内容を送信**します（返信は不要）。10分以内に送信してください。「戻る」、別のボタン、コマンドで取り消せます。
 
 ボタンと入力を使えるのは管理者だけです。
 
@@ -387,11 +386,10 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 
 <a id="ja-quiz"></a>
 
-**質問による確認**（既定はオフ）：オンにすると、初めて送信する人は質問に正解するまで管理者に連絡できません。
+**質問による確認**（既定はオフ）：オンにすると、初めて送信する人は2桁の足し算に正解するまで管理者に連絡できません。問題は毎回ランダムで、メニューにはオン・オフだけがあります。
 
-- 既定はランダムな足し算です。質問を1つ設定することもできます。最後の行が答えで、複数はカンマで区切り、どれか1つで正解です。大文字小文字と全角半角は区別しません。
 - 1回でも間違えると自動でブロックし、ほかの自動ブロックと同じくブロック通知とブロック時の返信を送ります。質問文で事前に知らせます。誤ってブロックした場合はブロック一覧で解除すると、以後は質問しません。
-- 質問の送信から5秒以内に届いた別のテキストは回答とみなしません（質問を見る前に送ったものがほとんどのため）。画像などテキスト以外も同様です。質問は10分間有効で、過ぎると新しい質問を出します。回答中に管理者がカスタム設定を変更した場合や、質問が届かなかった場合は、ブロックせずに質問し直します。
+- 質問の送信から5秒以内に届いた別のテキストは回答とみなしません（質問を見る前に送ったものがほとんどのため）。画像などテキスト以外も同様です。質問は10分間有効で、過ぎると新しい質問を出します。質問が届かなかった場合は、ブロックせずに質問し直します。
 - 正解前のメッセージは転送も保存もしません。正解後に送り直してもらいます。
 - 転送済みの人、管理者が返信した人、ブロックを解除した人には表示しません。
 - 正解前でもキーワード、AI ブロックリスト、正規表現は照合し、一致すればブロックします。メッセージの種類と AI 判定は正解後に確認するため、AI の使用量を減らせます。
@@ -419,7 +417,7 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 - **即ブロックするメッセージの種類**：投票／クイズ（`poll`）、チェックリスト（`checklist`）、ボタン付きメッセージ（`buttons`。多くは他の Bot 経由）、連絡先カード（`contact`）。既定ではすべて有効で、ボタンで切り替えます。
 - **正規表現ルール**：1件ずつ追加し（JavaScript の正規表現、最大30件、各200文字）、一覧の番号で削除します。全削除もできます。照合範囲はキーワードと同じで、小文字化・全角半角の統一・不可視文字の除去を行ってから照合するため、`加\s*[v微薇]` のような分割や言い換えの検出に向きます。ルールを設定できるのは管理者だけです。複雑すぎる正規表現は処理を遅くすることがあります。
 - **AI 判定**：上のルールに一致しなかった場合だけ、知らない相手のテキストやキャプションと表示名を [Workers AI](https://developers.cloudflare.com/workers-ai/)（`@cf/meta/llama-3.1-8b-instruct-fast`）で判定し、確信度がしきい値（既定65%）以上ならブロックします。ボタンで切り替え、しきい値は 65%・75%・85%・95% から選びます。Wrangler の設定に `"ai": { "binding": "AI" }` が必要で（設定例に含まれています）、バインドがなければ自動で無効になります。タイムアウト、エラー、無料枠超過のときはそのまま転送し、編集後のメッセージは判定しません。小さなモデルなので誤判定があり得ます。誤ってブロックした場合はブロック一覧で解除してください。メッセージ内容は Cloudflare の Workers AI で処理され、使用量は Workers AI の1日の無料枠に計上されます。
-- **AI ブロックリスト**：キーワードのブロックリストとは別の一覧で、追加できるのは AI だけ、管理者は削除と全削除ができます。AI 判定が確信度80%以上で知らない相手をブロックすると、もう一度 AI に尋ね、そのメッセージの原文か表示名から広告用の語を最大2つ追加します。以後その語に一致した知らない相手は、AI 判定を使わずにブロックします。短すぎる語、あいさつや日常語、英単語1語だけのもの、既存のキーワードで足りる語は追加しません。追加した語はブロック通知に表示します。削除した語を AI が再び追加することはなく、ユーザーのブロックを解除すると、そこから追加した語も削除します。最大100件で、超えると古いものから消えます。「AI による追加」はオフにでき（既定はオン）、オフでも一覧の語は引き続き有効です。
+- **AI ブロックリスト**：キーワードのブロックリストとは別の一覧で、追加できるのは AI だけ、管理者は削除と全削除ができます。AI 判定が確信度80%以上で知らない相手をブロックすると、もう一度 AI に尋ね、そのメッセージの原文か表示名から広告用の語句を最大2つ（通常4〜10文字）追加します。以後その語に一致した知らない相手は、AI 判定を使わずにブロックします。短すぎる語、あいさつや日常語、「长期合作」のような一般的な商用語、英単語1語だけのもの、既存のキーワードで足りる語は追加しません。追加した語はブロック通知に表示します。削除した語を AI が再び追加することはなく、ユーザーのブロックを解除すると、そこから追加した語も削除します。最大100件で、超えると古いものから消えます。「AI による追加」はオフにでき（既定はオン）、オフでも一覧の語は引き続き有効です。
 
 ブロック（自動・手動とも）すると、そのユーザーのトピックを削除します。手動ブロックの確認は General に送ります。解除後に相手が再度送ると新しいトピックを作ります。
 
@@ -592,7 +590,7 @@ Apart from `/unblock USER_ID`, everything is done with the buttons from `/start`
 - **Block and close**: the buttons are under the user card at the top of each topic, or under each user card in private-chat mode. If an older topic has none, open the admin menu once; it adds them to the 10 most recent topics of unblocked users. Blocking asks for a second tap.
 - **Unblock**: in the blocked list, tap the person's ID to copy it, then send `/unblock USER_ID` in private chat or anywhere in the admin group; or tap the button on the block notice. This command is not listed in the menu next to the input box.
 - **Switches**: notices, message types, the AI check, and its threshold change with a tap.
-- **Settings you type**: for keywords, regex rules, reply texts, custom texts, and the question, the menu turns into a prompt after you tap the button; **just send the value** within 10 minutes, no reply needed. Back, any other button, or a command cancels it.
+- **Settings you type**: for keywords, regex rules, reply texts, and custom texts, the menu turns into a prompt after you tap the button; **just send the value** within 10 minutes, no reply needed. Back, any other button, or a command cancels it.
 
 Only the admin can use the buttons and prompts.
 
@@ -615,11 +613,10 @@ Change these with the buttons under Custom settings. They are stored in D1, so n
 
 <a id="en-quiz"></a>
 
-**Question check** (off by default): when on, first-time senders must answer a question before they can reach the admin.
+**Question check** (off by default): when on, first-time senders must solve a two-digit sum before they can reach the admin. The sum is random and the menu only has an on/off switch.
 
-- The default is a random sum. You can also set one question of your own: the last line holds the answers, separated by commas, and any one of them passes, ignoring case and full/half width.
 - One wrong answer blocks the sender automatically, with the same block notice and block reply as other automatic blocks; the question warns about this. Unblock mistakes in the blocked list, and that user is not asked again.
-- Other text arriving within 5 seconds of the question does not count as an answer, since it was usually sent before the question was seen; neither do images or other non-text messages. A question is valid for 10 minutes, then a new one is asked. If the admin changes the custom settings meanwhile, or the question was not delivered, a new one is asked instead of blocking.
+- Other text arriving within 5 seconds of the question does not count as an answer, since it was usually sent before the question was seen; neither do images or other non-text messages. A question is valid for 10 minutes, then a new one is asked. If the question was not delivered, a new one is asked instead of blocking.
 - Messages sent before the correct answer are neither relayed nor stored; the sender is asked to send them again.
 - People already relayed, answered by the admin, or unblocked are not asked.
 - Keywords, the AI blocklist, and regex rules still apply before the answer and block on a match. Message types and the AI check run only after it, which saves AI usage.
@@ -647,7 +644,7 @@ Like keywords, these rules only check users the admin has not replied to or unbl
 - **Message types blocked outright**: polls and quizzes (`poll`), checklists (`checklist`), messages with buttons (`buttons`, usually sent through another bot), and contact cards (`contact`), all on by default. Tap to switch each one.
 - **Regex rules**: add one at a time (JavaScript regex syntax; up to 30 rules of 200 characters), remove by list number, or clear all. Rules check the same fields as keywords, after lowercasing, unifying full/half width, and removing invisible characters, which suits split or disguised words such as `加\s*[v微薇]`. Only the admin sets rules; an overly complex regex can slow processing.
 - **AI check**: when none of the rules above matched, a stranger's text or caption and display name go to [Workers AI](https://developers.cloudflare.com/workers-ai/) (`@cf/meta/llama-3.1-8b-instruct-fast`), and the sender is blocked when the confidence reaches the threshold (65% by default). Tap to toggle it, and choose a threshold of 65%, 75%, 85%, or 95%. The Wrangler config needs `"ai": { "binding": "AI" }` (included in the example); without the binding the check is off. Timeouts, errors, or an exhausted free quota relay the message as usual, and edited messages are not checked again. A small model can be wrong; undo a false positive in the blocked list. Message content is processed by Cloudflare Workers AI, and usage counts toward its daily free allocation.
-- **AI blocklist**: a list separate from your keywords that only the AI writes; you can remove words or clear it. When the AI check blocks a stranger with 80% confidence or more, the AI is asked once more to pick up to 2 advertising terms found in that message or display name. Later strangers who match them are blocked without another AI check. Very short words, greetings and everyday words, single plain English words, and words your keywords already cover are refused. The block notice lists the words added. The AI never adds a removed word again, and unblocking someone removes the words learned from them. The list holds 100 words and drops the oldest when full. "AI adds words" can be switched off (on by default); listed words still block.
+- **AI blocklist**: a list separate from your keywords that only the AI writes; you can remove words or clear it. When the AI check blocks a stranger with 80% confidence or more, the AI is asked once more to pick up to 2 advertising phrases (usually 4 to 10 characters in Chinese or Japanese) found in that message or display name. Later strangers who match them are blocked without another AI check. Very short words, greetings and everyday words, common business terms such as "长期合作", single plain English words, and words your keywords already cover are refused. The block notice lists the words added. The AI never adds a removed word again, and unblocking someone removes the words learned from them. The list holds 100 words and drops the oldest when full. "AI adds words" can be switched off (on by default); listed words still block.
 
 Any block, automatic or manual, deletes the user's topic; a manual block is confirmed in General instead. If the user writes again after an unblock, a new topic is opened.
 

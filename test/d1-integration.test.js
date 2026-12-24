@@ -1742,7 +1742,6 @@ test("三語管理選單只留 /start 入口，所有設定面板都能從按鈕
     await processUpdate({ message: adminInput(12, "patterns_add", "x+") }, env);
     await processUpdate({ message: adminInput(13, "reply", "再見") }, env);
     await processUpdate({ message: adminInput(14, "txt_welcome", "長".repeat(1000)) }, env);
-    await processUpdate({ message: adminInput(15, "quiz_custom", `${"題".repeat(500)}\n${Array.from({ length: 10 }, () => "答".repeat(50)).join(",")}`) }, env);
     // Walk every panel from the main one: each has to render, fit Telegram's limits and lead back.
     const pending = ["m:main"], seen = new Set();
     while (pending.length) {
@@ -1767,7 +1766,7 @@ test("三語管理選單只留 /start 入口，所有設定面板都能從按鈕
       if (data !== "m:main") assert.ok(panel.reply_markup.inline_keyboard.at(-1)[0].text.startsWith("↩️ "), data);
     }
     assert.deepEqual([...seen].sort(), ["ai", "blocked", "custom", "filters", "help", "interval", "keywords", "keywords_clear", "learned", "learned_clear", "main", "patterns_clear",
-      "quiz", "regex", "reply", "status", "txt_blockedNotice", "txt_rateLimit", "txt_unsupportedMessage", "txt_welcome", "types"].map((name) => `m:${name}`));
+      "regex", "reply", "status", "txt_blockedNotice", "txt_rateLimit", "txt_unsupportedMessage", "txt_welcome", "types"].map((name) => `m:${name}`));
   });
 });
 
@@ -2269,11 +2268,15 @@ test("AI 黑名單可關閉寫入、清空；低信心度或 AI 出錯不加詞�
 
 test("AI 選詞過濾：太短、日常用語、單一英文字與過長的詞都不收", async () => {
   const { isLearnableWord, parseLearnedWords } = await import("../src/index.js");
-  for (const word of ["收黑分", "老王收黑", "@spam_bot1", "quick loan"]) assert.equal(isLearnableWord(word), true, word);
-  for (const word of ["推广", "你好啊", "交易所", "hello world", "crypto", "12345", "a,b_cd", "词".repeat(21), "分 1"]) {
+  for (const word of ["收黑分", "老王收黑", "@spam_bot1", "quick loan", "收黑分负号", "手机赚钱项目", "usdt承兑"]) assert.equal(isLearnableWord(word), true, word);
+  for (const word of ["推广", "你好啊", "交易所", "hello world", "crypto", "12345", "a,b_cd", "词".repeat(21), "分 1", "项目合作", "长期合作", "汇率高", "价格好", "认识你", "稼げる"]) {
     assert.equal(isLearnableWord(word), false, word);
   }
   assert.deepEqual(parseLearnedWords({ response: '好 {"keywords": ["收黑分", 3, " "]}' }), ["收黑分"]);
+  assert.deepEqual(parseLearnedWords({ response: { keywords: ["收黑分"] } }), ["收黑分"]);
+  // The model may leave out closing brackets or stop in the middle of a word.
+  assert.deepEqual(parseLearnedWords({ response: '{"keywords": ["粉丝群发","一手数据"]' }), ["粉丝群发", "一手数据"]);
+  assert.deepEqual(parseLearnedWords({ response: '{"keywords": ["粉丝群发","一手' }), ["粉丝群发"]);
   assert.deepEqual([parseLearnedWords(null), parseLearnedWords({ response: "{壞" })], [[], []]);
 });
 
@@ -2694,11 +2697,8 @@ test("答題驗證預設關閉，舊的 captcha_enabled 不會打開它；開啟
   await from(5, 31, { text: "再來" });
   assert.deepEqual([lastText(calls).includes(question((await row(5)).captcha_code)), await isBlocked(db, "5")], [true, 0]);
   db.database.exec("UPDATE users SET captcha_until = captcha_until - 10, captcha_last_at = captcha_last_at - 10 WHERE user_id = '5'");
-  // The question was changed after it was asked: ask again instead of blocking.
-  await from(5, 32, { text: "錯" });
-  assert.deepEqual([lastText(calls).includes(question((await row(5)).captcha_code)), await isBlocked(db, "5")], [true, 0]);
-  // The question never arrived: same.
-  db.database.exec("UPDATE bot_settings SET custom_message_id = 0; UPDATE users SET captcha_until = captcha_until - 10, captcha_last_at = 0 WHERE user_id = '5'");
+  // The question never arrived: ask again instead of blocking.
+  db.database.exec("UPDATE users SET captcha_last_at = 0 WHERE user_id = '5'");
   calls.length = 0;
   await from(5, 33, { text: "錯" });
   assert.deepEqual([calls.length, await isBlocked(db, "5")], [1, 0]);
@@ -2725,16 +2725,22 @@ test("答題驗證預設關閉，舊的 captcha_enabled 不會打開它；開啟
   await from(6, 43, { text: "正常" });
   assert.equal(relayed(), 1);
 
-  // A question set by the admin, with several accepted answers; closing the check lets everyone through.
-  await processUpdate({ message: adminInput(50, "quiz_custom", "只有題目", { date: Math.floor(Date.now() / 1000) + 5 }) }, env);
-  assert.ok(lastText(calls).startsWith("⚠️ "));
-  await processUpdate({ message: adminInput(51, "quiz_custom", "花 $& 的顏色？\n（一個字）\n紅,Red", { date: Math.floor(Date.now() / 1000) + 5 }) }, env);
-  await from(7, 52, { text: "嗨" });
-  assert.ok(lastText(calls).includes("花 $& 的顏色？\n（一個字）"));
-  await from(7, 53, { text: "RED" });
-  assert.equal(lastText(calls), t("zh", "quizPassed"));
-  db.database.exec("UPDATE bot_settings SET custom_message_id = 0");
-  await processUpdate({ callback_query: adminTap("s:quiz_custom:0") }, env);
+  // Both addends have two digits. Switched off by another Worker, a pending question no longer blocks anyone.
+  for (let id = 0; id < 20; id += 1) {
+    await from(100 + id, 200 + id, { text: "嗨" });
+    const packed = (await row(100 + id)).captcha_code;
+    assert.ok(packed >= 1010 && packed <= 9999 && packed % 100 >= 10, String(packed));
+  }
+  db.database.exec("UPDATE bot_settings SET quiz_enabled = 0; UPDATE users SET captcha_until = captcha_until - 10, captcha_last_at = captcha_last_at - 10 WHERE user_id = '100'");
+  calls.length = 0;
+  await from(100, 230, { text: "不是答案" });
+  assert.deepEqual([relayed(), await isBlocked(db, "100")], [1, 0]);
+
+  // The menu only switches the check on and off, in place.
+  await nextTick(); await processUpdate({ callback_query: adminTap("s:quiz:1") }, env);
+  const panel = calls.findLast((call) => call.payload.reply_markup?.inline_keyboard);
+  assert.ok(panel.payload.text.includes(t("zh", "quizControls")));
+  assert.ok(buttonData(panel.payload).includes("s:quiz:0"));
   await nextTick(); await processUpdate({ callback_query: adminTap("s:quiz:0") }, env);
   calls.length = 0;
   await from(8, 60, { text: "直接聯絡" });
