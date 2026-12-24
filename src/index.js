@@ -671,6 +671,9 @@ function readTypeList(value) {
 
 const textOrNull = (value) => typeof value === "string" && value ? value : null;
 
+// The last line of the block reply is fixed; a text that already ends with it does not get it twice.
+const withFixedLine = (text, line) => !text || text.split("\n").at(-1).trim() === line ? text : `${text}\n${line}`;
+
 // Entries are { word, user } for words the AI added, or { word, off: 1 } once the admin removed them, so
 // the AI does not add the same word again.
 function readLearnedList(value) {
@@ -692,8 +695,7 @@ const retireLearned = (entries, matches) =>
 function cacheSettings(env, list, row) {
   const patterns = readPatternList(row.spam_patterns);
   const entry = { list, normalized: list.map(normalizeKeyword), notify: row.block_notice !== 0,
-    reply: textOrNull(row.keyword_reply), replyOn: row.keyword_reply_on !== 0,
-    manualReply: textOrNull(row.manual_block_reply), manualReplyOn: row.manual_block_reply_on !== 0,
+    reply: withFixedLine(textOrNull(row.keyword_reply), t(env.BOT_LANGUAGE, "blockReplyFixed")), replyOn: row.keyword_reply_on !== 0,
     patterns, compiled: patterns.map(compilePattern), types: readTypeList(row.blocked_types),
     ai: row.ai_filter !== 0, aiThreshold: Number(row.ai_threshold) || 70, learn: row.ai_learn !== 0,
     learned: readLearnedList(row.ai_keywords).filter((item) => !item.off).map((item) => item.word),
@@ -707,7 +709,6 @@ async function readSettings(env) {
   const row = await env.BOT_DB.prepare(`
     SELECT blocked_keywords, keywords_message_id, block_notice, block_notice_message_id,
       keyword_reply, keyword_reply_message_id, keyword_reply_on,
-      manual_block_reply, manual_block_reply_message_id, manual_block_reply_on,
       spam_patterns, spam_patterns_message_id, blocked_types, blocked_types_message_id,
       ai_filter, ai_threshold, ai_message_id, ai_keywords, ai_keywords_message_id, ai_learn,
       message_interval, quiz_enabled
@@ -1029,7 +1030,7 @@ async function updateListSetting(env, name, order, change) {
 
 // What the admin can be asked to type, and the panel shown afterwards.
 const INPUT_PANELS = { keywords_add: "keywords", keywords_del: "keywords", patterns_add: "regex", patterns_del: "regex",
-  learned_del: "learned", reply: "reply", manual_reply: "reply" };
+  learned_del: "learned", reply: "reply" };
 
 const topicOf = (message) => message.is_topic_message ? message.message_thread_id : 0;
 
@@ -1074,12 +1075,12 @@ async function processAdminInput(message, env) {
 // Returns the reason when the value is not accepted.
 async function saveAdminInput(action, value, order, env) {
   const language = env.BOT_LANGUAGE;
-  if (action === "reply" || action === "manual_reply") {
+  if (action === "reply") {
     if (Array.from(value).length > MAX_BLOCK_REPLY_LENGTH) {
       return t(language, "blockReplyLimit").replace("{max}", MAX_BLOCK_REPLY_LENGTH);
     }
     // New text also switches the reply on.
-    await saveSetting(env, REPLY_COLUMNS[action], value, order, `, ${REPLY_COLUMNS[action]}_on = 1`);
+    await saveSetting(env, "keyword_reply", value, order, ", keyword_reply_on = 1");
     return undefined;
   }
   const [name, mode] = action.split("_");
@@ -1133,11 +1134,9 @@ function keywordsText(list, language) {
     : t(language, "keywordsEmpty")) + "\n\n" + t(language, "keywordsControls");
 }
 
-const REPLY_COLUMNS = { reply: "keyword_reply", manual_reply: "manual_block_reply" };
 const SETTING_ORDER = { block_notice: "block_notice_message_id", ai_filter: "ai_message_id", ai_threshold: "ai_message_id",
   ai_learn: "ai_message_id",
   keyword_reply: "keyword_reply_message_id", keyword_reply_on: "keyword_reply_message_id",
-  manual_block_reply: "manual_block_reply_message_id", manual_block_reply_on: "manual_block_reply_message_id",
   message_interval: "custom_message_id", quiz_enabled: "custom_message_id" };
 
 // Older or retried changes never overwrite a newer setting.
@@ -1148,13 +1147,6 @@ async function saveSetting(env, column, value, order, also = "") {
   `).bind(value, order, order).run();
   return refreshSettings(env);
 }
-
-// The block replies as the panels need them; both have an on/off switch that keeps the text.
-const BLOCK_REPLIES = {
-  reply: { icon: "🤖", title: "editReply", change: "changeReply", value: "reply", on: "replyOn", texts: ["blockReplyCurrent", "blockReplyPaused", "blockReplyEmpty"] },
-  manual_reply: { icon: "✋", title: "editManualReply", change: "changeManualReply", value: "manualReply", on: "manualReplyOn",
-    texts: ["manualReplyCurrent", "manualReplyPaused", "manualReplyEmpty"] }
-};
 
 function patternLines(list, language) {
   return list.length ? [t(language, "patternList").replace("{count}", list.length),
@@ -1256,13 +1248,10 @@ async function buildPanel(name, env, page = 0) {
       text = `${say("intervalTitle")}${say("fieldSeparator")}${say("seconds").replace("{count}", current)}\n\n${say("intervalControls")}`;
       rows.push(INTERVAL_CHOICES.map((value) => button(`${value === current ? "✅ " : ""}${value}`, `s:interval:${value}`)));
     } else if (name === "reply") {
-      const parts = [];
-      for (const [key, { icon, title, change, value, on, texts: [current, paused, empty] }] of Object.entries(BLOCK_REPLIES)) {
-        parts.push(settings[value] ? `${say(settings[on] ? current : paused)}\n${settings[value]}` : say(empty));
-        rows.push(settings[value] ? [toggle(icon, title, settings[on], key), button(`✏️ ${say(change)}`, `i:${key}`)]
-          : [button(withValue("✏️", title, say("notSet")), `i:${key}`)]);
-      }
-      text = [...parts, say("blockReplyControls")].join("\n\n");
+      text = `${settings.reply ? `${say(settings.replyOn ? "blockReplyCurrent" : "blockReplyPaused")}\n${settings.reply}`
+        : say("blockReplyEmpty")}\n\n${say("blockReplyControls")}`;
+      rows.push(settings.reply ? [button(`✏️ ${say("replyContent")}`, "i:reply"), toggle("💬", "replySwitch", settings.replyOn, "reply")]
+        : [button(withValue("✏️", "replyContent", say("notSet")), "i:reply")]);
     }
   }
   if (PANEL_BACK[name]) rows.push([button(`↩️ ${say("back")}`, `m:${PANEL_BACK[name]}`)]);
@@ -1342,8 +1331,8 @@ async function runSettingButton(action, value, env) {
     await updateListSetting(env, action.split("_")[0], order, () => ({ list: [] }));
     return PANEL_BACK[action];
   }
-  if (Object.hasOwn(REPLY_COLUMNS, action)) {
-    await saveSetting(env, `${REPLY_COLUMNS[action]}_on`, on ? 1 : 0, order);
+  if (action === "reply") {
+    await saveSetting(env, "keyword_reply_on", on ? 1 : 0, order);
     return "reply";
   }
   if (action === "quiz") {
@@ -1360,7 +1349,7 @@ async function runSettingButton(action, value, env) {
   } else if (BLOCK_TYPES.includes(action.replace(/^type_/, ""))) {
     await switchBlockTypes(env, [action.replace(/^type_/, "")], on, order);
     return "types";
-  }
+  } else return "main"; // A switch of an older menu that is gone.
   return "ai";
 }
 
@@ -1644,15 +1633,10 @@ async function sendUserCard(message, user, env) {
 
 // Returns true when the user's topic was deleted, in which case General has the confirmation.
 async function blockUser(user, env) {
-  const result = await env.BOT_DB.prepare(`
+  await env.BOT_DB.prepare(`
     UPDATE users SET blocked = 1, blocked_notice_at = 0, blocked_keyword = ?, updated_at = ?
     WHERE user_id = ? AND blocked = 0
   `).bind(JSON.stringify({ kind: "manual" }), Math.floor(Date.now() / 1000), user.user_id).run();
-  // Only the update that made the change replies, so retries reply once.
-  if (Number(result.meta?.changes || 0) === 1) {
-    const settings = await loadSettings(env);
-    await sendBlockReply(env, user.user_id, settings.manualReplyOn && settings.manualReply);
-  }
   // Blocking again also removes a topic left from an older block or a failed deletion.
   if (!await removeUserTopic(env, user.user_id).catch(() => false)) return false;
   await telegram(env, "sendMessage", {
@@ -2540,8 +2524,7 @@ async function readiness(env) {
           AND ai_keywords IS NOT NULL AND ai_keywords_message_id >= 0 AND ai_learn IN (0, 1)
           AND input_prompts IS NOT NULL
           AND quiz_enabled IN (0, 1) AND custom_message_id >= 0 AND (message_interval IS NULL OR message_interval >= 0)
-          AND keyword_reply_on IN (0, 1) AND manual_block_reply_on IN (0, 1)
-          AND manual_block_reply_message_id >= 0) AS settings_ok
+          AND keyword_reply_on IN (0, 1)) AS settings_ok
     `).first();
     if (schema?.settings_ok !== 1) throw new Error("反垃圾設定遺失");
     return json({ ok: true, service: "telegram-private-relay" });

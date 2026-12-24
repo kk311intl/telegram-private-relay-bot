@@ -181,7 +181,7 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 
 黑名單只擋陌生人：管理者回覆過某位使用者（話題或私訊回覆送達對方）之後，或解除過封鎖的使用者，之後的訊息不再比對關鍵字，避免正常對話中提到相同字詞時被誤封。手動封鎖不受影響。
 
-封鎖預設不回覆對方。在「封鎖回覆」可分別設定自動封鎖與手動封鎖當下回給對方的一則訊息（可多行，最多 1000 字，例如嘲諷或說明），並可各自開關；關閉時保留內容，重新輸入內容會自動開啟；設定保存在 D1。
+封鎖預設不回覆對方。在「封鎖回覆」可設定自動封鎖當下回給對方的一則訊息（可多行，最多 1000 字，例如嘲諷或說明），並可開關；最後一行固定是「基於系統自動判定 你已被封鎖」，不用輸入，也不能修改。關閉時保留內容，重新輸入內容會自動開啟；設定保存在 D1。手動封鎖不回覆對方。
 
 ### 其他反垃圾規則
 
@@ -408,7 +408,7 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 
 ブロックリストは見知らぬ相手だけに適用します。管理者が一度返信した（トピックまたは個別チャットの返信が相手に届いた）ユーザーと、手動で解除したユーザーは、以後キーワードを照合しません。通常の会話で同じ語に触れても誤ってブロックされないためです。手動ブロックは変わりません。
 
-ブロック時は既定で相手に返信しません。「ブロック時の返信」で、自動ブロックと手動ブロックそれぞれについて、ブロック時に一度だけ送る返信（複数行可、最大1000文字。皮肉や説明など）を設定でき、それぞれオン・オフを切り替えられます。オフにしても内容は残り、新しい内容を入力するとオンになります。設定は D1 に保存されます。
+ブロック時は既定で相手に返信しません。「ブロック時の返信」で、自動ブロック時に一度だけ送る返信（複数行可、最大1000文字。皮肉や説明など）を設定でき、オン・オフを切り替えられます。最後の行は「システムの自動判定により、あなたはブロックされました」で固定され、入力も変更もできません。オフにしても内容は残り、新しい内容を入力するとオンになります。設定は D1 に保存されます。手動ブロックでは返信しません。
 
 ### その他のスパム対策
 
@@ -583,7 +583,7 @@ Apart from `/unblock USER_ID`, everything is done with the buttons from `/start`
 | Where | What appears |
 |---|---|
 | User's private chat with the bot | Welcome message and language buttons |
-| Admin's private chat, or General in the admin group | Admin menu: filter settings, block replies, blocked users, relay status, how to use |
+| Admin's private chat, or General in the admin group | Admin menu: filter settings, block reply, blocked users, relay status, how to use |
 | User topic in the admin group | The user card with block and close buttons under it |
 | Admin's private chat, as a reply to a relayed message | That user's card with a block button |
 
@@ -625,7 +625,7 @@ This stops only automated senders that cannot answer; it does not stop people or
 
 ### Keyword blocklist
 
-Users simply send messages; you can switch on a [question check](#en-quiz) if you need one. If a user's text, media caption, hidden link, message button, display name, or forward source contains any keyword on the blocklist, the bot does not relay it and blocks the sender automatically (with no reply unless you set one under Block replies). Matching ignores case, full/half width, and invisible characters. Latin words and numbers must match whole (`ad` does not match `address`); Chinese and Japanese have no word boundaries and match anywhere, so very short CJK keywords can cause false positives. Blocked users get no response for the first hour, then the usual blocked notice. Undo a false positive in the blocked list. Editing a relayed message to include a keyword also blocks the sender without syncing the edit. Albums are checked item by item; after a block, remaining items are not relayed, and items already sent are not withdrawn.
+Users simply send messages; you can switch on a [question check](#en-quiz) if you need one. If a user's text, media caption, hidden link, message button, display name, or forward source contains any keyword on the blocklist, the bot does not relay it and blocks the sender automatically (with no reply unless you set one under Block reply). Matching ignores case, full/half width, and invisible characters. Latin words and numbers must match whole (`ad` does not match `address`); Chinese and Japanese have no word boundaries and match anywhere, so very short CJK keywords can cause false positives. Blocked users get no response for the first hour, then the usual blocked notice. Undo a false positive in the blocked list. Editing a relayed message to include a keyword also blocks the sender without syncing the edit. Albums are checked item by item; after a block, remaining items are not relayed, and items already sent are not withdrawn.
 
 Under Filter settings → Keywords the admin can view, add, remove, or clear keywords; several can be added or removed at once, separated by commas (full-width commas also work). Up to 100 keywords of 30 characters each; duplicates are skipped. The list is stored in D1 and changes need no redeploy.
 
@@ -635,7 +635,7 @@ Usage: each warm Worker caches the list in memory for one minute, so normal mess
 
 The blocklist only applies to strangers. Once the admin has replied to a user (a topic or private reply reached them), or has lifted a block, that user's later messages are no longer checked, so a normal conversation that mentions the same words is not blocked by mistake. Manual blocks are unaffected.
 
-By default a blocked user gets no reply. Under Block replies the admin can set separate replies for automatic and manual blocks, sent once at the moment of the block (multiple lines, up to 1000 characters; a taunt or an explanation, for example) and switch each on or off. Switching off keeps the text, and entering new text switches it on; the settings are stored in D1.
+By default a blocked user gets no reply. Under Block reply the admin can set one reply, sent once at the moment of an automatic block (multiple lines, up to 1000 characters; a taunt or an explanation, for example), and switch it on or off. Its last line is always "You have been blocked by an automatic system decision"; it is added for you and cannot be changed. Switching off keeps the text, and entering new text switches it on; the settings are stored in D1. Manual blocks send no reply.
 
 ### Other anti-spam rules
 
@@ -650,7 +650,7 @@ Any block, automatic or manual, deletes the user's topic; a manual block is conf
 
 Rule and type checks run in memory and add no D1 usage.
 
-Apply `0008_keyword_blocklist.sql`, `0009_block_notice.sql`, `0010_group_fallback.sql`, `0011_keyword_exemption.sql`, `0012_spam_filters.sql`, `0013_ai_keywords.sql`, `0014_input_prompts.sql`, `0015_block_reply_switch.sql`, `0016_custom_settings.sql`, and `0017_ai_threshold_steps.sql` before upgrading. `0017` moves an earlier AI threshold up to the next new choice (65% becomes 70%). `0016` adds the message interval and question check settings; the question check is off whatever the old settings were. `0015` adds on/off switches for block replies, leaving existing replies on. `0014` records which setting is waiting for input. `0013` adds the AI blocklist, with AI additions on by default. `0012` turns on blocking of the four message types and the AI check by default. `0011` exempts existing users the admin has already replied to. The arithmetic check was removed, and an old `CAPTCHA_ENABLED` variable is ignored. Old data columns are kept. Users still answering a question when you upgrade are relayed directly afterwards; their staged first message is not replayed.
+Apply `0008_keyword_blocklist.sql`, `0009_block_notice.sql`, `0010_group_fallback.sql`, `0011_keyword_exemption.sql`, `0012_spam_filters.sql`, `0013_ai_keywords.sql`, `0014_input_prompts.sql`, `0015_block_reply_switch.sql`, `0016_custom_settings.sql`, and `0017_ai_threshold_steps.sql` before upgrading. `0017` moves an earlier AI threshold up to the next new choice (65% becomes 70%). `0016` adds the message interval and question check settings; the question check is off whatever the old settings were. `0015` adds the on/off switch for the block reply, leaving existing replies on. `0014` records which setting is waiting for input. `0013` adds the AI blocklist, with AI additions on by default. `0012` turns on blocking of the four message types and the AI check by default. `0011` exempts existing users the admin has already replied to. The arithmetic check was removed, and an old `CAPTCHA_ENABLED` variable is ignored. Old data columns are kept. Users still answering a question when you upgrade are relayed directly afterwards; their staged first message is not replayed.
 
 ### Data and limits
 
