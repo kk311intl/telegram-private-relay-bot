@@ -162,7 +162,8 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 **答題驗證**（預設關閉）：開啟後，第一次傳訊的人要先答對問題，才能聯絡管理者。
 
 - 預設是隨機加法題。也可以自訂一個題目：最後一行是答案，多個用逗號分隔，答對任一個就通過，不分大小寫與全半形。
-- 題目 10 分鐘內有效。答錯 5 次後要等 10 分鐘，期間不回應。
+- 答錯一次就自動封鎖，和其他自動封鎖一樣會發封鎖通知與封鎖回覆；題目會先提醒對方。誤封時在封鎖清單解除，之後不用再答題。
+- 題目送出後 5 秒內傳來的其他文字不算作答（通常是對方還沒看到題目）；圖片等非文字訊息也不算。題目 10 分鐘內有效，逾時換一題。答題途中管理者改了自訂設定，或題目沒有成功送達時，會重新出題，不封鎖。
 - 答對前的訊息不轉送也不保存，答對後請對方重新傳送。
 - 已轉送過訊息、管理者回覆過或解除過封鎖的人不用回答。
 - 答對前仍會比對關鍵字、AI 黑名單與正則，命中就封鎖；訊息類型與 AI 判斷在答對後才檢查，可減少 AI 用量。
@@ -389,7 +390,8 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 **質問による確認**（既定はオフ）：オンにすると、初めて送信する人は質問に正解するまで管理者に連絡できません。
 
 - 既定はランダムな足し算です。質問を1つ設定することもできます。最後の行が答えで、複数はカンマで区切り、どれか1つで正解です。大文字小文字と全角半角は区別しません。
-- 質問は10分間有効です。5回間違えると10分待つ必要があり、その間は応答しません。
+- 1回でも間違えると自動でブロックし、ほかの自動ブロックと同じくブロック通知とブロック時の返信を送ります。質問文で事前に知らせます。誤ってブロックした場合はブロック一覧で解除すると、以後は質問しません。
+- 質問の送信から5秒以内に届いた別のテキストは回答とみなしません（質問を見る前に送ったものがほとんどのため）。画像などテキスト以外も同様です。質問は10分間有効で、過ぎると新しい質問を出します。回答中に管理者がカスタム設定を変更した場合や、質問が届かなかった場合は、ブロックせずに質問し直します。
 - 正解前のメッセージは転送も保存もしません。正解後に送り直してもらいます。
 - 転送済みの人、管理者が返信した人、ブロックを解除した人には表示しません。
 - 正解前でもキーワード、AI ブロックリスト、正規表現は照合し、一致すればブロックします。メッセージの種類と AI 判定は正解後に確認するため、AI の使用量を減らせます。
@@ -616,7 +618,8 @@ Change these with the buttons under Custom settings. They are stored in D1, so n
 **Question check** (off by default): when on, first-time senders must answer a question before they can reach the admin.
 
 - The default is a random sum. You can also set one question of your own: the last line holds the answers, separated by commas, and any one of them passes, ignoring case and full/half width.
-- A question is valid for 10 minutes. After 5 wrong answers there is a 10-minute wait without responses.
+- One wrong answer blocks the sender automatically, with the same block notice and block reply as other automatic blocks; the question warns about this. Unblock mistakes in the blocked list, and that user is not asked again.
+- Other text arriving within 5 seconds of the question does not count as an answer, since it was usually sent before the question was seen; neither do images or other non-text messages. A question is valid for 10 minutes, then a new one is asked. If the admin changes the custom settings meanwhile, or the question was not delivered, a new one is asked instead of blocking.
 - Messages sent before the correct answer are neither relayed nor stored; the sender is asked to send them again.
 - People already relayed, answered by the admin, or unblocked are not asked.
 - Keywords, the AI blocklist, and regex rules still apply before the answer and block on a match. Message types and the AI check run only after it, which saves AI usage.

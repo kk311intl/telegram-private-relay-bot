@@ -24,7 +24,8 @@ const MAX_BLOCK_REPLY_LENGTH = 1000;
 const MAX_CUSTOM_TEXT = 1000;
 const INTERVAL_CHOICES = [0, 2, 5, 10, 30];
 const QUIZ_SECONDS = 600;
-const MAX_QUIZ_ATTEMPTS = 5;
+// A second message sent right after the first is usually typed before the question was seen.
+const QUIZ_GRACE_SECONDS = 5;
 const MAX_QUIZ_QUESTION = 500;
 const MAX_QUIZ_ANSWERS = 10;
 const MAX_QUIZ_ANSWER = 50;
@@ -399,10 +400,11 @@ async function processUserMessage(message, env) {
   // Matches are dropped and the sender is blocked before anything new is relayed.
   // Once the admin has replied (or unblocked them), the conversation is real and filters no longer apply.
   // Until the question check is passed nothing is relayed, so the AI is not asked about those messages.
-  const passed = await passQuiz(message, user, env, now);
-  const reason = user?.keyword_exempt ? null : await findSpamReason(message, env, passed);
+  const quiz = await passQuiz(message, user, env, now);
+  const reason = user?.keyword_exempt ? null : await findSpamReason(message, env, quiz === "pass");
   if (reason) return autoBlock(message, reason, env);
-  if (!passed) return;
+  if (quiz === "wrong") return autoBlock(message, { kind: "quiz" }, env);
+  if (quiz === "wait") return;
   if (await getMessageMap(env.BOT_DB, String(message.chat.id), message.message_id)) return;
 
   const interval = messageInterval(await optionalSettings(env), env);
@@ -490,47 +492,55 @@ function messageInterval(settings, env) {
 const quizQuestion = (settings, code) => settings.quizCustom?.question || `${Math.floor(code / 100)} + ${code % 100} = ?`;
 const quizAnswers = (settings, code) => settings.quizCustom?.answers || [String(Math.floor(code / 100) + code % 100)];
 
-// Asks strangers a question before anything is relayed. Returns true once the message may continue. Messages sent
-// before passing are not kept; the sender is asked to send them again.
+// Asks strangers a question before anything is relayed. Returns "pass" once the message may continue, "wrong" when
+// the sender has to be blocked, and "wait" otherwise. Messages sent before passing are not kept.
 async function passQuiz(message, user, env, now) {
-  const settings = await optionalSettings(env);
-  if (!settings?.quiz || user?.keyword_exempt) return true;
+  let settings = await optionalSettings(env);
+  if (!settings?.quiz || user?.keyword_exempt) return "pass";
   const known = user && !user.erased ? user : null;
   const lastId = known?.captcha_message_id || 0;
   const repeated = lastId === message.message_id;
-  if (known?.captcha_verified && !repeated) return true;
-  if (lastId > message.message_id) return false;
-  let state = { verified: known?.captcha_verified || 0, code: known?.captcha_code, attempts: known?.captcha_attempts || 0 };
+  if (known?.captcha_verified && !repeated) return "pass";
+  if (lastId > message.message_id) return "wait";
+  let state = { verified: known?.captcha_verified || 0, code: known?.captcha_code };
   if (!repeated) {
-    const newCode = () => (1 + Math.floor(Math.random() * 20)) * 100 + 1 + Math.floor(Math.random() * 20);
-    if (!(known?.captcha_until > now) || !Number.isSafeInteger(state.code)) {
-      state = { verified: 0, code: newCode(), attempts: 0 };
-    } else if (state.attempts >= MAX_QUIZ_ATTEMPTS || typeof message.text !== "string") {
-      return false;
+    let ask = !(known?.captcha_until > now) || !Number.isSafeInteger(state.code);
+    if (ask) {
+      // A new question, below.
+    } else if (typeof message.text !== "string") {
+      return "wait";
     } else if (quizAnswers(settings, state.code).some((answer) => normalizeKeyword(answer) === normalizeKeyword(message.text))) {
       state.verified = 1;
     } else {
-      state = { verified: 0, code: newCode(), attempts: state.attempts + 1 };
+      const askedAt = known.captcha_until - QUIZ_SECONDS;
+      if ((message.date ?? now) - (known.captcha_last_at || askedAt) < QUIZ_GRACE_SECONDS) return "wait";
+      // Nobody is blocked over a question that never arrived, or that the admin has since changed; other warm
+      // Workers may have asked from settings cached a little earlier.
+      settings = await refreshSettings(env);
+      ask = !known.captcha_last_at || settings.customOrder > askedAt * 1000 - SETTINGS_CACHE_MS;
+      if (!ask) return "wrong";
     }
+    if (ask) state = { verified: 0, code: (1 + Math.floor(Math.random() * 20)) * 100 + 1 + Math.floor(Math.random() * 20) };
     const { id, username, first_name, last_name } = message.from;
     const result = await env.BOT_DB.prepare(`
       INSERT INTO users(user_id, username, first_name, last_name, created_at, updated_at,
-        captcha_verified, captcha_code, captcha_attempts, captcha_until, captcha_message_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        captcha_verified, captcha_code, captcha_until, captcha_message_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(user_id) DO UPDATE SET updated_at = excluded.updated_at, erased = 0,
         captcha_verified = excluded.captcha_verified, captcha_code = excluded.captcha_code,
-        captcha_attempts = excluded.captcha_attempts, captcha_until = excluded.captcha_until,
-        captcha_message_id = excluded.captcha_message_id
+        captcha_last_at = 0, captcha_until = excluded.captcha_until, captcha_message_id = excluded.captcha_message_id
       WHERE users.blocked = 0 AND users.captcha_message_id = ? AND users.forgotten_message_id < excluded.captcha_message_id
     `).bind(String(id), username || null, first_name || "", last_name || "", now, now,
-      state.verified, state.code, state.attempts, now + QUIZ_SECONDS, message.message_id, lastId).run();
+      state.verified, state.code, now + QUIZ_SECONDS, message.message_id, lastId).run();
     // Another message of the same sender was handled first; that one already got the reply.
-    if (Number(result.meta?.changes || 0) !== 1) return false;
+    if (Number(result.meta?.changes || 0) !== 1) return "wait";
   }
   const say = (key) => t(env._userLanguage, key).replace("{question}", () => quizQuestion(settings, state.code));
-  await telegram(env, "sendMessage", { chat_id: message.chat.id, text: say(state.verified ? "quizPassed"
-    : state.attempts >= MAX_QUIZ_ATTEMPTS ? "quizFailed" : state.attempts ? "quizWrong" : "quizAsk") });
-  return false;
+  await telegram(env, "sendMessage", { chat_id: message.chat.id, text: say(state.verified ? "quizPassed" : "quizAsk") });
+  // Records that the question was delivered, and when.
+  await env.BOT_DB.prepare("UPDATE users SET captcha_last_at = ? WHERE user_id = ? AND captcha_message_id = ?")
+    .bind(now, String(message.from.id), message.message_id).run();
+  return "wait";
 }
 
 function userCommands(language) {
@@ -689,6 +699,7 @@ function cacheSettings(env, list, row) {
     learned: readLearnedList(row.ai_keywords).filter((item) => !item.off).map((item) => item.word),
     texts: Object.fromEntries(Object.entries(USER_TEXTS).map(([key, [column]]) => [key, textOrNull(row[column])])),
     interval: row.message_interval ?? null, quiz: row.quiz_enabled === 1, quizCustom: readQuizCustom(row.quiz_custom),
+    customOrder: row.custom_message_id || 0,
     expires: Date.now() + SETTINGS_CACHE_MS };
   settingsCache.set(env.BOT_DB, entry);
   return entry;
@@ -710,7 +721,8 @@ async function readSettings(env) {
       manual_block_reply, manual_block_reply_message_id, manual_block_reply_on,
       spam_patterns, spam_patterns_message_id, blocked_types, blocked_types_message_id,
       ai_filter, ai_threshold, ai_message_id, ai_keywords, ai_keywords_message_id, ai_learn,
-      welcome_text, blocked_text, rate_limit_text, unsupported_text, message_interval, quiz_enabled, quiz_custom
+      welcome_text, blocked_text, rate_limit_text, unsupported_text, message_interval, quiz_enabled, quiz_custom,
+      custom_message_id
     FROM bot_settings WHERE id = 1
   `).first();
   if (!row) throw new RetryableError("反垃圾設定遺失，暫停處理");
@@ -876,7 +888,7 @@ async function learnFromSpam(message, reason, env) {
 function readBlockReason(value) {
   try {
     const reason = JSON.parse(value);
-    if (reason?.kind === "manual" || (reason?.kind === "ai" && Number.isFinite(reason.detail))
+    if (["manual", "quiz"].includes(reason?.kind) || (reason?.kind === "ai" && Number.isFinite(reason.detail))
       || (["type", "keyword", "pattern", "learned"].includes(reason?.kind) && typeof reason.detail === "string")) return reason;
   } catch {}
   return null;
@@ -885,6 +897,7 @@ function readBlockReason(value) {
 function blockReasonLine(reason, language) {
   const separator = t(language, "fieldSeparator");
   if (reason.kind === "manual") return t(language, "blockedManually");
+  if (reason.kind === "quiz") return t(language, "blockedByQuiz");
   if (reason.kind === "type") return `${t(language, "matchedType")}${separator}${t(language, `type_${reason.detail}`)}`;
   if (reason.kind === "ai") {
     return `${t(language, "matchedAi")}${separator}${Math.round(reason.detail * 100)}%`;
@@ -1291,7 +1304,7 @@ async function buildPanel(name, env, page = 0) {
       text = [`${say("quizTitle")}${say("fieldSeparator")}${say(settings.quiz ? "filterOn" : "filterOff")}`, "",
         ...(quiz ? [`${say("quizCurrent")}${say("fieldSeparator")}`, quiz.question,
           `${say("quizAnswers")}${say("fieldSeparator")}${quiz.answers.join(", ")}`] : [say("quizArithmetic")]),
-        "", say("quizControls").replace("{max}", MAX_QUIZ_ATTEMPTS)].join("\n");
+        "", say("quizControls")].join("\n");
       rows.push([button(withValue("🧮", "quizTitle", say(settings.quiz ? "filterOn" : "filterOff")), `s:quiz:${settings.quiz ? 0 : 1}`)],
         [button(`✏️ ${say("quizEdit")}`, "i:quiz_custom"), ...(quiz ? [button(`♻️ ${say("quizReset")}`, "s:quiz_custom:0")] : [])]);
     } else if (name === "interval") {
@@ -1484,6 +1497,7 @@ async function forgetLearnedFrom(userId, env) {
 function shortBlockReason(reason, language) {
   if (!reason) return "—";
   if (reason.kind === "manual") return t(language, "blockedManuallyShort");
+  if (reason.kind === "quiz") return t(language, "blockedByQuizShort");
   if (reason.kind === "type") return t(language, `type_${reason.detail}`);
   if (reason.kind === "ai") return `AI ${Math.round(reason.detail * 100)}%`;
   return escapeHtml(truncateWidth(reason.detail, BLOCKED_REASON_WIDTH));

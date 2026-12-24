@@ -2647,7 +2647,7 @@ test("自訂文字優先於變數，只用於部署語言，可恢復預設；�
   assert.deepEqual(calls.map((call) => call.payload.text), ["txt_rateLimit"]);
 }));
 
-test("答題驗證預設關閉，舊的 captcha_enabled 不會打開它；開啟後答對才轉送，既有聯絡人不受影響", () => withDatabaseMock(async (db) => {
+test("答題驗證預設關閉，舊的 captcha_enabled 不會打開它；開啟後答對才轉送、答錯封鎖，既有聯絡人不受影響", () => withDatabaseMock(async (db) => {
   seedAuditUser(db);
   db.database.exec("UPDATE users SET captcha_verified = 1; UPDATE bot_settings SET captcha_enabled = 1");
   const calls = [], ai = { asked: 0 };
@@ -2669,17 +2669,17 @@ test("答題驗證預設關閉，舊的 captcha_enabled 不會打開它；開啟
 
   ai.asked = 0;
   await from(4, 20, { text: "想請教" });
-  let code = (await row(4)).captcha_code;
+  const code = (await row(4)).captcha_code;
   assert.equal(lastText(calls), t("zh", "quizAsk").replace("{question}", question(code)));
   // A retried update repeats the same question; media while waiting is ignored and costs no attempt.
   await from(4, 20, { text: "想請教" });
   assert.ok(lastText(calls).includes(question(code)));
   calls.length = 0;
   await from(4, 21, { photo: [{}] });
-  assert.deepEqual([calls.length, (await row(4)).captcha_attempts], [0, 0]);
-  await from(4, 22, { text: "不知道" });
-  code = (await row(4)).captcha_code;
-  assert.equal(lastText(calls), t("zh", "quizWrong").replace("{question}", question(code)));
+  assert.deepEqual([calls.length, await isBlocked(db, "4")], [0, 0]);
+  // Text sent before the question could be read is not judged.
+  await from(4, 22, { text: "在嗎" });
+  assert.deepEqual([calls.length, (await row(4)).captcha_code, await isBlocked(db, "4")], [0, code, 0]);
   await from(4, 23, { text: ` ${answer(code).replace(/\d/g, (digit) => String.fromCharCode(0xff10 + Number(digit)))} ` });
   assert.equal(lastText(calls), t("zh", "quizPassed"));
   await from(4, 23, { text: answer(code) });
@@ -2688,16 +2688,33 @@ test("答題驗證預設關閉，舊的 captcha_enabled 不會打開它；開啟
   await from(4, 24, { text: "正式內容" });
   assert.deepEqual([relayed(), ai.asked], [1, 1]);
 
-  // Five wrong answers mean a silent wait, then a new question.
-  for (let id = 30; id < 36; id++) await from(5, id, { text: "錯" });
-  assert.equal(lastText(calls), t("zh", "quizFailed"));
-  calls.length = 0;
-  await from(5, 36, { text: "錯" });
-  assert.equal(calls.length, 0);
+  // A wrong answer blocks once, with the reason in the notice and the blocked list; an expired question is replaced.
+  await from(5, 30, { text: "嗨" });
   db.database.exec("UPDATE users SET captcha_until = 1 WHERE user_id = '5'");
-  await from(5, 37, { text: "再來" });
-  assert.ok(lastText(calls).includes(question((await row(5)).captcha_code)));
-  assert.equal((await row(5)).captcha_attempts, 0);
+  await from(5, 31, { text: "再來" });
+  assert.deepEqual([lastText(calls).includes(question((await row(5)).captcha_code)), await isBlocked(db, "5")], [true, 0]);
+  db.database.exec("UPDATE users SET captcha_until = captcha_until - 10, captcha_last_at = captcha_last_at - 10 WHERE user_id = '5'");
+  // The question was changed after it was asked: ask again instead of blocking.
+  await from(5, 32, { text: "錯" });
+  assert.deepEqual([lastText(calls).includes(question((await row(5)).captcha_code)), await isBlocked(db, "5")], [true, 0]);
+  // The question never arrived: same.
+  db.database.exec("UPDATE bot_settings SET custom_message_id = 0; UPDATE users SET captcha_until = captcha_until - 10, captcha_last_at = 0 WHERE user_id = '5'");
+  calls.length = 0;
+  await from(5, 33, { text: "錯" });
+  assert.deepEqual([calls.length, await isBlocked(db, "5")], [1, 0]);
+  db.database.exec("UPDATE users SET captcha_until = captcha_until - 10, captcha_last_at = captcha_last_at - 10 WHERE user_id = '5'");
+  calls.length = 0;
+  await from(5, 34, { text: "錯" });
+  await from(5, 34, { text: "錯" });
+  assert.equal(await isBlocked(db, "5"), 1);
+  assert.equal(calls.length, 1);
+  assert.ok(lastText(calls).includes(t("zh", "blockedByQuiz")));
+  await processUpdate({ callback_query: adminTap("m:blocked") }, env);
+  assert.ok(lastText(calls).includes(t("zh", "blockedByQuizShort")));
+  await processUpdate({ message: adminMessage(35, "/unblock 5") }, env);
+  calls.length = 0;
+  await from(5, 36, { text: "解封後" });
+  assert.equal(relayed(), 1);
 
   // Text rules still block, and an unblocked user is not asked.
   await processUpdate({ message: adminInput(40, "keywords_add", "加群") }, env);
