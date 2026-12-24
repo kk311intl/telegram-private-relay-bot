@@ -29,6 +29,7 @@ const MAX_PATTERNS = 30;
 const MAX_PATTERN_LENGTH = 200;
 // Message kinds that ordinary contacts have no reason to send; spam bots use them to dodge text filters.
 const BLOCK_TYPES = ["poll", "checklist", "buttons", "contact"];
+const TYPE_ICONS = { poll: "📊", checklist: "📝", buttons: "🔘", contact: "👤" };
 const AI_MODEL = "@cf/meta/llama-3.1-8b-instruct-fast";
 const AI_TIMEOUT_MS = 8000;
 const AI_MAX_CHARS = 1500;
@@ -1150,8 +1151,8 @@ async function saveSetting(env, column, value, order, also = "") {
 
 // The block replies as the panels need them; both have an on/off switch that keeps the text.
 const BLOCK_REPLIES = {
-  reply: { title: "editReply", value: "reply", on: "replyOn", texts: ["blockReplyCurrent", "blockReplyPaused", "blockReplyEmpty"] },
-  manual_reply: { title: "editManualReply", value: "manualReply", on: "manualReplyOn",
+  reply: { icon: "🤖", title: "editReply", change: "changeReply", value: "reply", on: "replyOn", texts: ["blockReplyCurrent", "blockReplyPaused", "blockReplyEmpty"] },
+  manual_reply: { icon: "✋", title: "editManualReply", change: "changeManualReply", value: "manualReply", on: "manualReplyOn",
     texts: ["manualReplyCurrent", "manualReplyPaused", "manualReplyEmpty"] }
 };
 
@@ -1178,13 +1179,13 @@ const PANEL_BACK = { main: null, filters: "main", reply: "main", blocked: "main"
   learned: "filters", learned_clear: "learned", keywords_clear: "keywords", patterns_clear: "regex" };
 
 // Every admin panel: a short text plus the buttons for that place, edited in place when a button is tapped.
-// Buttons marked ✅ or ❌ switch something right there; buttons with other icons open a panel or do what they say.
+// Buttons made by toggle() end in "on" or "off" and switch right there; the others open a panel or do what they say.
 async function buildPanel(name, env, page = 0) {
   const language = env.BOT_LANGUAGE;
   const say = (key) => t(language, key);
   const button = (text, data) => ({ text, callback_data: data });
   const withValue = (icon, key, value) => `${icon} ${say(key)}${say("fieldSeparator")}${value}`;
-  const toggle = (key, on, action) => button(withValue(on ? "✅" : "❌", key, say(on ? "filterOn" : "filterOff")), `s:${action}:${on ? 0 : 1}`);
+  const toggle = (icon, key, on, action) => button(withValue(icon, key, say(on ? "filterOn" : "filterOff")), `s:${action}:${on ? 0 : 1}`);
   const listButtons = (list, items) => [
     [button(`➕ ${say("add")}`, `i:${list}_add`), ...(items.length ? [button(`➖ ${say("remove")}`, `i:${list}_del`)] : [])],
     ...(items.length ? [[button(`🗑 ${say("clearAll")}`, `m:${list}_clear`)]] : [])
@@ -1220,14 +1221,14 @@ async function buildPanel(name, env, page = 0) {
           button(withValue("🧠", "filterLearned", count(settings.learned)), "m:learned")],
         [button(withValue("📦", "filterTypes", count(settings.types)), "m:types"),
           button(withValue("⏳", "intervalTitle", say("seconds").replace("{count}", messageInterval(settings, env))), "m:interval")],
-        [toggle("quizTitle", settings.quiz, "quiz"), toggle("filterNotice", settings.notify, "notice")]
+        [toggle("🧮", "quizTitle", settings.quiz, "quiz"), toggle(settings.notify ? "🔔" : "🔕", "filterNotice", settings.notify, "notice")]
       );
     } else if (name === "keywords") {
       text = keywordsText(settings.list, language);
       rows.push(...listButtons("keywords", settings.list));
     } else if (name === "learned") {
       text = learnedText(settings, language);
-      rows.push([toggle("learnSwitch", settings.learn, "learn")]);
+      rows.push([toggle("🧠", "learnSwitch", settings.learn, "learn")]);
       if (settings.learned.length) {
         rows.push([button(`➖ ${say("remove")}`, "i:learned_del"), button(`🗑 ${say("clearAll")}`, "m:learned_clear")]);
       }
@@ -1243,12 +1244,12 @@ async function buildPanel(name, env, page = 0) {
       rows.push([button(`🗑 ${say("confirmClear")}`, `s:${name}:1`)]);
     } else if (name === "types") {
       text = say("typesTitle");
-      const items = BLOCK_TYPES.map((type) => toggle(`type_${type}`, settings.types.includes(type), `type_${type}`));
+      const items = BLOCK_TYPES.map((type) => toggle(TYPE_ICONS[type], `type_${type}`, settings.types.includes(type), `type_${type}`));
       rows.push(items.slice(0, 2), items.slice(2));
     } else if (name === "ai") {
       text = `${say("filterAi")}${say("fieldSeparator")}${aiStatusText(settings, env, language)}\n\n`
         + say("aiControls").replace("{model}", AI_MODEL);
-      rows.push([toggle("filterAi", settings.ai, "ai")],
+      rows.push([toggle("🤖", "filterAi", settings.ai, "ai")],
         AI_THRESHOLD_CHOICES.map((value) => button(`${value === settings.aiThreshold ? "✅ " : ""}${value}%`, `s:threshold:${value}`)));
     } else if (name === "interval") {
       const current = messageInterval(settings, env);
@@ -1256,9 +1257,9 @@ async function buildPanel(name, env, page = 0) {
       rows.push(INTERVAL_CHOICES.map((value) => button(`${value === current ? "✅ " : ""}${value}`, `s:interval:${value}`)));
     } else if (name === "reply") {
       const parts = [];
-      for (const [key, { title, value, on, texts: [current, paused, empty] }] of Object.entries(BLOCK_REPLIES)) {
+      for (const [key, { icon, title, change, value, on, texts: [current, paused, empty] }] of Object.entries(BLOCK_REPLIES)) {
         parts.push(settings[value] ? `${say(settings[on] ? current : paused)}\n${settings[value]}` : say(empty));
-        rows.push(settings[value] ? [toggle(title, settings[on], key), button(`✏️ ${say("edit")}`, `i:${key}`)]
+        rows.push(settings[value] ? [toggle(icon, title, settings[on], key), button(`✏️ ${say(change)}`, `i:${key}`)]
           : [button(withValue("✏️", title, say("notSet")), `i:${key}`)]);
       }
       text = [...parts, say("blockReplyControls")].join("\n\n");

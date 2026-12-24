@@ -136,7 +136,7 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 - **封鎖與關閉話題**：按鈕在每個話題開頭的使用者資訊下方；私訊模式則在每位使用者的資訊下方。較早開的話題沒有按鈕時，開啟一次管理選單，就會替最近 10 個未封鎖的話題補上。封鎖要再按一次確認。
 - **解除封鎖**：在封鎖清單點一下對方的 ID 複製，再於私訊或管理群組任一處傳送 `/unblock USER_ID`；也可點封鎖通知上的按鈕。這個指令不列在輸入框旁的選單。
 - **開關類設定**：通知、訊息類型、AI 與門檻直接點按鈕切換。
-- **開關**：有 ✅／❌ 的按鈕點一下就切換，其他按鈕點開設定。
+- **開關**：按鈕直接顯示「開啟」或「關閉」，點一下就切換；過濾設定的「AI 判斷」則點開後再切換。
 - **需要打字的設定**：關鍵字、正則與回覆文字，點按鈕後選單會變成輸入提示，**直接傳送內容**即可（不必回覆），10 分鐘內有效。按「返回」、改點其他按鈕或傳送指令就會取消。
 
 按鈕與輸入只接受管理者操作。
@@ -363,7 +363,7 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 - **ブロックとトピックを閉じる**：ボタンは各トピック先頭のユーザー情報の下にあります。個別チャットモードでは各ユーザー情報の下にあります。以前のトピックにボタンがない場合は、管理メニューを一度開くと、ブロックしていない直近10件に追加します。ブロックは確認のためもう一度押します。
 - **ブロック解除**：ブロック一覧で相手の ID をタップしてコピーし、個別チャットか管理グループのどこかで `/unblock USER_ID` を送ります。ブロック通知のボタンも使えます。このコマンドは入力欄横のメニューには表示しません。
 - **切り替え式の設定**：通知、メッセージの種類、AI としきい値はボタンで切り替えます。
-- **スイッチ**：✅／❌ の付いたボタンは押すとその場で切り替わり、ほかのボタンは設定を開きます。
+- **スイッチ**：ボタンに「有効」「無効」を表示し、押すとその場で切り替わります。フィルター設定の「AI 判定」は開いた画面で切り替えます。
 - **入力が必要な設定**：キーワード、正規表現、返信文は、ボタンを押すとメニューが入力案内に変わるので、**そのまま内容を送信**します（返信は不要）。10分以内に送信してください。「戻る」、別のボタン、コマンドで取り消せます。
 
 ボタンと入力を使えるのは管理者だけです。
@@ -590,7 +590,7 @@ Apart from `/unblock USER_ID`, everything is done with the buttons from `/start`
 - **Block and close**: the buttons are under the user card at the top of each topic, or under each user card in private-chat mode. If an older topic has none, open the admin menu once; it adds them to the 10 most recent topics of unblocked users. Blocking asks for a second tap.
 - **Unblock**: in the blocked list, tap the person's ID to copy it, then send `/unblock USER_ID` in private chat or anywhere in the admin group; or tap the button on the block notice. This command is not listed in the menu next to the input box.
 - **Switches**: notices, message types, the AI check, and its threshold change with a tap.
-- **Switches**: buttons with ✅ or ❌ switch right away; the others open their settings.
+- **Switches**: buttons show "on" or "off" and switch when tapped; AI check under Filter settings opens a page with its switch.
 - **Settings you type**: for keywords, regex rules, and reply texts, the menu turns into a prompt after you tap the button; **just send the value** within 10 minutes, no reply needed. Back, any other button, or a command cancels it.
 
 Only the admin can use the buttons and prompts.

@@ -2110,8 +2110,8 @@ test("投票、待辦清單、帶按鈕的訊息與聯絡人名片預設直接�
     for (const type of ["contact", "poll"]) {
       await nextTick(); await processUpdate({ callback_query: adminTap(`s:type_${type}:0`) }, env);
     }
-    assert.deepEqual(calls.filter((call) => call.method === "editMessageText").at(-1).payload.reply_markup.inline_keyboard.flat().map((item) => item.text.slice(0, 1)),
-      ["❌", "✅", "✅", "❌", "↩"]);
+    assert.deepEqual(calls.filter((call) => call.method === "editMessageText").at(-1).payload.reply_markup.inline_keyboard.flat().slice(0, 4).map((item) => item.text.split("：").pop()),
+      ["filterOff", "filterOn", "filterOn", "filterOff"].map((key) => t("zh", key)));
     await processUpdate({ message: userMessage(20, cases[3][1]) }, env);
     assert.notEqual(await isBlocked(db), 1);
     for (const type of ["contact", "poll"]) {
@@ -2754,7 +2754,7 @@ test("AI 門檻升級：新安裝預設 70，舊值進位到新的選項", () =>
   }
 }));
 
-test("選單規則一致：✅／❌ 的按鈕原地切換並留在同一頁，其他按鈕不會改設定", () => withDatabaseMock(async (db) => {
+test("開關寫明開啟或關閉、原地切換並留在同一頁；主選單與過濾設定只有兩個直接切換的按鈕", () => withDatabaseMock(async (db) => {
   const env = { ...auditEnv(db), AI: { run: async () => ({ response: "" }) } }, calls = [];
   globalThis.fetch = recordCalls(calls);
   db.database.prepare("UPDATE bot_settings SET keyword_reply = '甲', manual_block_reply = '乙'").run();
@@ -2765,20 +2765,20 @@ test("選單規則一致：✅／❌ 的按鈕原地切換並留在同一頁，�
   };
   const buttons = (panel) => panel.reply_markup.inline_keyboard.flat();
   for (const name of ["filters", "learned", "ai", "types", "reply"]) {
-    const switches = buttons(await tap(`m:${name}`)).filter((item) => /^(✅|❌) (?!\d)/u.test(item.text));
+    const switches = buttons(await tap(`m:${name}`)).filter((item) => /^s:(?!threshold)/.test(item.callback_data));
     assert.ok(switches.length, name);
     for (const { text, callback_data } of switches) {
       const target = callback_data.at(-1);
-      assert.equal(text.startsWith("❌"), target === "1", text);
       const next = buttons(await tap(callback_data)).find((item) => item.callback_data === `${callback_data.slice(0, -1)}${1 - target}`);
       const [state, flipped] = target === "1" ? ["filterOff", "filterOn"] : ["filterOn", "filterOff"];
       assert.ok(text.endsWith(`：${t("zh", state)}`), text);
-      assert.equal(next?.text, `${target === "1" ? "✅" : "❌"}${text.slice(1).replace(t("zh", state), t("zh", flipped))}`, callback_data);
+      assert.equal(next?.text.replace("🔕", "🔔"), text.replace("🔕", "🔔").replace(t("zh", state), t("zh", flipped)), callback_data);
     }
   }
-  for (const name of ["main", "filters"]) for (const item of buttons(await tap(`m:${name}`))) {
-    assert.ok(/^(✅|❌)/u.test(item.text) === item.callback_data.startsWith("s:"), item.text);
-  }
+  assert.deepEqual(buttons(await tap("m:reply")).filter((item) => item.callback_data.startsWith("i:")).map((item) => item.text),
+    [`✏️ ${t("zh", "changeReply")}`, `✏️ ${t("zh", "changeManualReply")}`]);
+  const direct = async (name) => buttons(await tap(`m:${name}`)).map((item) => item.callback_data).filter((data) => data.startsWith("s:"));
+  assert.deepEqual([await direct("main"), (await direct("filters")).map((data) => data.split(":")[1])], [[], ["quiz", "notice"]]);
 }));
 
 test("處理狀態的 Webhook 待處理數不含這次查詢本身", async () => {
