@@ -2038,13 +2038,13 @@ test("管理者回覆過或手動解封後，該使用者不再比對關鍵字",
 
 test("自訂封鎖當下的回覆，最後一行固定且不重複，關閉時保留內容，可再開啟", () => withDatabaseMock(async (db) => {
   const env = auditEnv(db), calls = [], fixed = "基於系統自動判定 你已被封鎖";
-  assert.equal(t("zh", "blockReplyFixed"), fixed);
+  assert.equal(t("zh", "blockReplyLastLine"), fixed);
   globalThis.fetch = recordCalls(calls);
   await processUpdate({ message: adminInput(10, "keywords_add", "加群") }, env);
   await processUpdate({ callback_query: adminTap("m:reply") }, env);
-  assert.ok(lastText(calls).startsWith(t("zh", "blockReplyEmpty")));
+  assert.equal(lastText(calls), t("zh", "blockReplyEmpty"));
   await processUpdate({ message: adminInput(12, "reply", "廣告就免了\n慢走不送") }, env);
-  assert.ok(lastText(calls).startsWith(`${t("zh", "blockReplyCurrent")}\n廣告就免了\n慢走不送\n${fixed}\n\n`));
+  assert.equal(lastText(calls), `${t("zh", "blockReplyCurrent")}\n廣告就免了\n慢走不送\n${fixed}`);
   await processUpdate({ message: adminInput(13, "reply", "長".repeat(1001)) }, env);
   assert.ok(lastText(calls).startsWith("⚠️ " + t("zh", "blockReplyLimit").replace("{max}", 1000)));
   calls.length = 0;
@@ -2054,7 +2054,7 @@ test("自訂封鎖當下的回覆，最後一行固定且不重複，關閉時�
   assert.deepEqual(toUser.map((call) => call.payload.text), [`廣告就免了\n慢走不送\n${fixed}`]);
 
   await nextTick(); await processUpdate({ callback_query: adminTap("s:reply:0") }, env);
-  assert.ok(lastText(calls).startsWith(`${t("zh", "blockReplyPaused")}\n廣告就免了\n慢走不送\n${fixed}\n\n`));
+  assert.equal(lastText(calls), `${t("zh", "blockReplyPaused")}\n廣告就免了\n慢走不送\n${fixed}`);
   assert.ok(calls.at(-2).payload.reply_markup.inline_keyboard.flat().some((item) => item.callback_data === "s:reply:1"));
   calls.length = 0;
   await processUpdate({ message: userMessage(30, { chat: { id: 3, type: "private" }, from: { id: 3, is_bot: false }, text: "加群" }) }, env);
@@ -2073,6 +2073,11 @@ test("自訂封鎖當下的回覆，最後一行固定且不重複，關閉時�
   calls.length = 0;
   await processUpdate({ message: userMessage(40, { chat: { id: 4, type: "private" }, from: { id: 4, is_bot: false }, text: "加群" }) }, env);
   assert.deepEqual(calls.filter((call) => call.payload.chat_id === 4).map((call) => call.payload.text), [`再見\n${fixed}`]);
+  // Like the other notice texts, only a Worker variable changes the line.
+  env.BLOCK_REPLY_LAST_LINE = "變數";
+  await processUpdate({ message: adminInput(16, "reply", "走好", { date: Math.floor(Date.now() / 1000) + 7 }) }, env);
+  assert.equal(lastText(calls), `${t("zh", "blockReplyCurrent")}\n走好\n變數`);
+  assert.equal(configurationIssue({ ...auditEnv(db), BLOCK_REPLY_LAST_LINE: "長".repeat(1001) }), "BLOCK_REPLY_LAST_LINE");
 }));
 
 test("migration 0011 讓已被管理者回覆過的既有使用者免比對", () => {

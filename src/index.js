@@ -671,8 +671,11 @@ function readTypeList(value) {
 
 const textOrNull = (value) => typeof value === "string" && value ? value : null;
 
-// The last line of the block reply is fixed; a text that already ends with it does not get it twice.
-const withFixedLine = (text, line) => !text || text.split("\n").at(-1).trim() === line ? text : `${text}\n${line}`;
+// The block reply always ends with this line; a text that already does is left as it is.
+function withLastLine(text, env) {
+  const line = env.BLOCK_REPLY_LAST_LINE || t(env.BOT_LANGUAGE, "blockReplyLastLine");
+  return !text || text === line || text.endsWith(`\n${line}`) ? text : `${text}\n${line}`;
+}
 
 // Entries are { word, user } for words the AI added, or { word, off: 1 } once the admin removed them, so
 // the AI does not add the same word again.
@@ -695,7 +698,7 @@ const retireLearned = (entries, matches) =>
 function cacheSettings(env, list, row) {
   const patterns = readPatternList(row.spam_patterns);
   const entry = { list, normalized: list.map(normalizeKeyword), notify: row.block_notice !== 0,
-    reply: withFixedLine(textOrNull(row.keyword_reply), t(env.BOT_LANGUAGE, "blockReplyFixed")), replyOn: row.keyword_reply_on !== 0,
+    reply: withLastLine(textOrNull(row.keyword_reply), env), replyOn: row.keyword_reply_on !== 0,
     patterns, compiled: patterns.map(compilePattern), types: readTypeList(row.blocked_types),
     ai: row.ai_filter !== 0, aiThreshold: Number(row.ai_threshold) || 70, learn: row.ai_learn !== 0,
     learned: readLearnedList(row.ai_keywords).filter((item) => !item.off).map((item) => item.word),
@@ -1248,8 +1251,8 @@ async function buildPanel(name, env, page = 0) {
       text = `${say("intervalTitle")}${say("fieldSeparator")}${say("seconds").replace("{count}", current)}\n\n${say("intervalControls")}`;
       rows.push(INTERVAL_CHOICES.map((value) => button(`${value === current ? "✅ " : ""}${value}`, `s:interval:${value}`)));
     } else if (name === "reply") {
-      text = `${settings.reply ? `${say(settings.replyOn ? "blockReplyCurrent" : "blockReplyPaused")}\n${settings.reply}`
-        : say("blockReplyEmpty")}\n\n${say("blockReplyControls")}`;
+      text = settings.reply ? `${say(settings.replyOn ? "blockReplyCurrent" : "blockReplyPaused")}\n${settings.reply}`
+        : say("blockReplyEmpty");
       rows.push(settings.reply ? [button(`✏️ ${say("replyContent")}`, "i:reply"), toggle("💬", "replySwitch", settings.replyOn, "reply")]
         : [button(withValue("✏️", "replyContent", say("notSet")), "i:reply")]);
     }
@@ -2545,8 +2548,10 @@ export function configurationIssue(env) {
   if (env.TIME_ZONE != null && env.TIME_ZONE !== "") {
     try { new Intl.DateTimeFormat("en", { timeZone: env.TIME_ZONE }); } catch { return "TIME_ZONE"; }
   }
-  for (const name of ["WELCOME_MESSAGE", "BLOCKED_MESSAGE", "RATE_LIMIT_MESSAGE", "UNSUPPORTED_MESSAGE"]) {
-    if (env[name] != null && (typeof env[name] !== "string" || env[name].length > 4096)) return name;
+  // The last line shares one Telegram message with the reply text.
+  for (const [name, limit] of [["WELCOME_MESSAGE", 4096], ["BLOCKED_MESSAGE", 4096], ["RATE_LIMIT_MESSAGE", 4096],
+    ["UNSUPPORTED_MESSAGE", 4096], ["BLOCK_REPLY_LAST_LINE", 1000]]) {
+    if (env[name] != null && (typeof env[name] !== "string" || env[name].length > limit)) return name;
   }
   return null;
 }

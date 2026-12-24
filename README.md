@@ -81,6 +81,7 @@ Cloudflare API Token 需要該帳戶的 Workers Scripts Edit 和 D1 Edit 權限�
 | `BLOCKED_MESSAGE` | Text，可選 | 覆蓋封鎖使用者收到的提示 |
 | `RATE_LIMIT_MESSAGE` | Text，可選 | 覆蓋傳送過快提示 |
 | `UNSUPPORTED_MESSAGE` | Text，可選 | 覆蓋訊息無法轉送提示 |
+| `BLOCK_REPLY_LAST_LINE` | Text，可選 | 覆蓋封鎖回覆的最後一行，最多 1000 字 |
 | `MESSAGE_INTERVAL_SECONDS` | Text，可選 | 一般訊息間隔，預設 2 秒，範圍 0–60 |
 | `TIME_ZONE` | Text，可選 | 自動封鎖通知與封鎖清單的時區，IANA 名稱如 `Asia/Taipei`，預設 `UTC` |
 
@@ -181,7 +182,7 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 
 黑名單只擋陌生人：管理者回覆過某位使用者（話題或私訊回覆送達對方）之後，或解除過封鎖的使用者，之後的訊息不再比對關鍵字，避免正常對話中提到相同字詞時被誤封。手動封鎖不受影響。
 
-封鎖預設不回覆對方。在「封鎖回覆」可設定自動封鎖當下回給對方的一則訊息（可多行，最多 1000 字，例如嘲諷或說明），並可開關；最後一行固定是「基於系統自動判定 你已被封鎖」，不用輸入，也不能修改。關閉時保留內容，重新輸入內容會自動開啟；設定保存在 D1。手動封鎖不回覆對方。
+封鎖預設不回覆對方。在「封鎖回覆」可設定自動封鎖當下回給對方的一則訊息（可多行，最多 1000 字，例如嘲諷或說明），並可開關；最後一行自動加上「基於系統自動判定 你已被封鎖」，只能用 `BLOCK_REPLY_LAST_LINE` 變數修改。關閉時保留內容，重新輸入內容會自動開啟；設定保存在 D1。手動封鎖不回覆對方。
 
 ### 其他反垃圾規則
 
@@ -308,6 +309,7 @@ Cloudflare Worker の Variables and Secrets に次を設定します。
 | `BLOCKED_MESSAGE` | Text、省略可 | ブロックされたユーザーへの案内を上書き |
 | `RATE_LIMIT_MESSAGE` | Text、省略可 | 送信頻度の案内を上書き |
 | `UNSUPPORTED_MESSAGE` | Text、省略可 | 転送できないメッセージの案内を上書き |
+| `BLOCK_REPLY_LAST_LINE` | Text、省略可 | ブロック時の返信の最後の行を上書き（最大1000文字） |
 | `MESSAGE_INTERVAL_SECONDS` | Text、省略可 | 通常メッセージの間隔。既定は 2 秒、範囲は 0–60 |
 | `TIME_ZONE` | Text、省略可 | 自動ブロック通知とブロック一覧のタイムゾーン。`Asia/Tokyo` などの IANA 名、既定は `UTC` |
 
@@ -408,7 +410,7 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 
 ブロックリストは見知らぬ相手だけに適用します。管理者が一度返信した（トピックまたは個別チャットの返信が相手に届いた）ユーザーと、手動で解除したユーザーは、以後キーワードを照合しません。通常の会話で同じ語に触れても誤ってブロックされないためです。手動ブロックは変わりません。
 
-ブロック時は既定で相手に返信しません。「ブロック時の返信」で、自動ブロック時に一度だけ送る返信（複数行可、最大1000文字。皮肉や説明など）を設定でき、オン・オフを切り替えられます。最後の行は「システムの自動判定により、あなたはブロックされました」で固定され、入力も変更もできません。オフにしても内容は残り、新しい内容を入力するとオンになります。設定は D1 に保存されます。手動ブロックでは返信しません。
+ブロック時は既定で相手に返信しません。「ブロック時の返信」で、自動ブロック時に一度だけ送る返信（複数行可、最大1000文字。皮肉や説明など）を設定でき、オン・オフを切り替えられます。最後の行には「システムの自動判定により、あなたはブロックされました」が自動で付き、変更は変数 `BLOCK_REPLY_LAST_LINE` だけで行えます。オフにしても内容は残り、新しい内容を入力するとオンになります。設定は D1 に保存されます。手動ブロックでは返信しません。
 
 ### その他のスパム対策
 
@@ -535,6 +537,7 @@ Set these under the Worker's Variables and Secrets in Cloudflare:
 | `BLOCKED_MESSAGE` | Text, optional | Overrides the notice sent to blocked users |
 | `RATE_LIMIT_MESSAGE` | Text, optional | Overrides the rate-limit notice |
 | `UNSUPPORTED_MESSAGE` | Text, optional | Overrides the unsupported-message notice |
+| `BLOCK_REPLY_LAST_LINE` | Text, optional | Overrides the last line of the block reply (up to 1000 characters) |
 | `MESSAGE_INTERVAL_SECONDS` | Text, optional | Minimum interval for ordinary messages; default 2 seconds, range 0–60 |
 | `TIME_ZONE` | Text, optional | Time zone for auto-block notices and the blocked list, as an IANA name such as `Europe/London`; default `UTC` |
 
@@ -635,7 +638,7 @@ Usage: each warm Worker caches the list in memory for one minute, so normal mess
 
 The blocklist only applies to strangers. Once the admin has replied to a user (a topic or private reply reached them), or has lifted a block, that user's later messages are no longer checked, so a normal conversation that mentions the same words is not blocked by mistake. Manual blocks are unaffected.
 
-By default a blocked user gets no reply. Under Block reply the admin can set one reply, sent once at the moment of an automatic block (multiple lines, up to 1000 characters; a taunt or an explanation, for example), and switch it on or off. Its last line is always "You have been blocked by an automatic system decision"; it is added for you and cannot be changed. Switching off keeps the text, and entering new text switches it on; the settings are stored in D1. Manual blocks send no reply.
+By default a blocked user gets no reply. Under Block reply the admin can set one reply, sent once at the moment of an automatic block (multiple lines, up to 1000 characters; a taunt or an explanation, for example), and switch it on or off. "You have been blocked by an automatic system decision" is added as its last line and can only be changed with the `BLOCK_REPLY_LAST_LINE` variable. Switching off keeps the text, and entering new text switches it on; the settings are stored in D1. Manual blocks send no reply.
 
 ### Other anti-spam rules
 
