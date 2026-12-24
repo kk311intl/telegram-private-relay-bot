@@ -21,6 +21,13 @@ const INPUT_WINDOW_SECONDS = 600;
 const AI_THRESHOLD_CHOICES = [65, 75, 85, 95];
 const GROUP_ALERT_SECONDS = 3600;
 const MAX_BLOCK_REPLY_LENGTH = 1000;
+const MAX_CUSTOM_TEXT = 1000;
+const INTERVAL_CHOICES = [0, 2, 5, 10, 30];
+const QUIZ_SECONDS = 600;
+const MAX_QUIZ_ATTEMPTS = 5;
+const MAX_QUIZ_QUESTION = 500;
+const MAX_QUIZ_ANSWERS = 10;
+const MAX_QUIZ_ANSWER = 50;
 const MAX_PATTERNS = 30;
 const MAX_PATTERN_LENGTH = 200;
 // Message kinds that ordinary contacts have no reason to send; spam bots use them to dodge text filters.
@@ -44,6 +51,11 @@ const MAX_LEARNED = 100;
 const MAX_RETIRED = 200;
 // Spammers control the text the AI reads, so everyday words are refused here whatever it answers.
 const EVERYDAY_WORDS = /你好|您好|哈囉|哈喽|请问|請問|谢谢|謝謝|在吗|在嗎|早上|晚上|今天|明天|昨天|怎么|怎麼|什么|什麼|可以|没有|沒有|联系|聯繫|聯絡|微信|电报|電報|群组|群組|朋友|老板|老闆|管理员|管理員|客服|广告|廣告|推广|推廣|交易所|四件套|上门服务|こんにちは|ありがとう|お願い|すみません|hello|thank|please|telegram|whatsapp|wechat|https?|www/;
+// Texts the admin can replace: the settings column, and the Worker variable used while that is empty.
+const USER_TEXTS = {
+  welcome: ["welcome_text", "WELCOME_MESSAGE"], blockedNotice: ["blocked_text", "BLOCKED_MESSAGE"],
+  rateLimit: ["rate_limit_text", "RATE_LIMIT_MESSAGE"], unsupportedMessage: ["unsupported_text", "UNSUPPORTED_MESSAGE"]
+};
 const USER_LANGUAGES = { zh: "中文", en: "English", ja: "日本語" };
 let botIdentity;
 let languageWebhookToken;
@@ -360,7 +372,7 @@ async function processUserMessage(message, env) {
       try {
         await telegram(env, "sendMessage", {
           chat_id: message.chat.id,
-          text: userText(env, "blockedNotice", "BLOCKED_MESSAGE")
+          text: await userText(env, "blockedNotice")
         });
       } catch (error) {
         await releaseBlockedNotice(env.BOT_DB, userId, now).catch(() => {});
@@ -379,23 +391,21 @@ async function processUserMessage(message, env) {
     });
     await telegram(env, "sendMessage", {
       chat_id: message.chat.id,
-      text: userText(env, "welcome", "WELCOME_MESSAGE"),
+      text: await userText(env, "welcome"),
       reply_markup: languageKeyboard(message, user)
     });
     return;
   }
   // Matches are dropped and the sender is blocked before anything new is relayed.
   // Once the admin has replied (or unblocked them), the conversation is real and filters no longer apply.
-  const reason = user?.keyword_exempt ? null : await findSpamReason(message, env, true);
+  // Until the question check is passed nothing is relayed, so the AI is not asked about those messages.
+  const passed = await passQuiz(message, user, env, now);
+  const reason = user?.keyword_exempt ? null : await findSpamReason(message, env, passed);
   if (reason) return autoBlock(message, reason, env);
+  if (!passed) return;
   if (await getMessageMap(env.BOT_DB, String(message.chat.id), message.message_id)) return;
 
-  const interval = clampInteger(
-    env.MESSAGE_INTERVAL_SECONDS,
-    0,
-    60,
-    2
-  );
+  const interval = messageInterval(await optionalSettings(env), env);
   user = await upsertUser(env.BOT_DB, message.from, now, message.message_id);
   if (!user || user.blocked || user.erased || message.message_id <= user.forgotten_message_id) return;
   if (message.media_group_id) {
@@ -465,9 +475,62 @@ async function relayUserMessageToTopic(message, user, env, now) {
   await saveCopiedMessage(env, user, message, copied, env.ADMIN_GROUP_ID, now);
 }
 
-function userText(env, key, override) {
+// Custom texts are written in one language, so users of the other languages keep the built-in translation.
+async function userText(env, key) {
   const language = env._userLanguage || env.BOT_LANGUAGE || "zh";
-  return (override && language === (env.BOT_LANGUAGE || "zh") && env[override]) || t(language, key);
+  if (language !== (env.BOT_LANGUAGE || "zh")) return t(language, key);
+  return (await optionalSettings(env))?.texts[key] || env[USER_TEXTS[key][1]] || t(language, key);
+}
+
+function messageInterval(settings, env) {
+  return settings?.interval ?? clampInteger(env.MESSAGE_INTERVAL_SECONDS, 0, 60, 2);
+}
+
+// Two addends packed into the stored code, so a retried update can show the same question again.
+const quizQuestion = (settings, code) => settings.quizCustom?.question || `${Math.floor(code / 100)} + ${code % 100} = ?`;
+const quizAnswers = (settings, code) => settings.quizCustom?.answers || [String(Math.floor(code / 100) + code % 100)];
+
+// Asks strangers a question before anything is relayed. Returns true once the message may continue. Messages sent
+// before passing are not kept; the sender is asked to send them again.
+async function passQuiz(message, user, env, now) {
+  const settings = await optionalSettings(env);
+  if (!settings?.quiz || user?.keyword_exempt) return true;
+  const known = user && !user.erased ? user : null;
+  const lastId = known?.captcha_message_id || 0;
+  const repeated = lastId === message.message_id;
+  if (known?.captcha_verified && !repeated) return true;
+  if (lastId > message.message_id) return false;
+  let state = { verified: known?.captcha_verified || 0, code: known?.captcha_code, attempts: known?.captcha_attempts || 0 };
+  if (!repeated) {
+    const newCode = () => (1 + Math.floor(Math.random() * 20)) * 100 + 1 + Math.floor(Math.random() * 20);
+    if (!(known?.captcha_until > now) || !Number.isSafeInteger(state.code)) {
+      state = { verified: 0, code: newCode(), attempts: 0 };
+    } else if (state.attempts >= MAX_QUIZ_ATTEMPTS || typeof message.text !== "string") {
+      return false;
+    } else if (quizAnswers(settings, state.code).some((answer) => normalizeKeyword(answer) === normalizeKeyword(message.text))) {
+      state.verified = 1;
+    } else {
+      state = { verified: 0, code: newCode(), attempts: state.attempts + 1 };
+    }
+    const { id, username, first_name, last_name } = message.from;
+    const result = await env.BOT_DB.prepare(`
+      INSERT INTO users(user_id, username, first_name, last_name, created_at, updated_at,
+        captcha_verified, captcha_code, captcha_attempts, captcha_until, captcha_message_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(user_id) DO UPDATE SET updated_at = excluded.updated_at, erased = 0,
+        captcha_verified = excluded.captcha_verified, captcha_code = excluded.captcha_code,
+        captcha_attempts = excluded.captcha_attempts, captcha_until = excluded.captcha_until,
+        captcha_message_id = excluded.captcha_message_id
+      WHERE users.blocked = 0 AND users.captcha_message_id = ? AND users.forgotten_message_id < excluded.captcha_message_id
+    `).bind(String(id), username || null, first_name || "", last_name || "", now, now,
+      state.verified, state.code, state.attempts, now + QUIZ_SECONDS, message.message_id, lastId).run();
+    // Another message of the same sender was handled first; that one already got the reply.
+    if (Number(result.meta?.changes || 0) !== 1) return false;
+  }
+  const say = (key) => t(env._userLanguage, key).replace("{question}", () => quizQuestion(settings, state.code));
+  await telegram(env, "sendMessage", { chat_id: message.chat.id, text: say(state.verified ? "quizPassed"
+    : state.attempts >= MAX_QUIZ_ATTEMPTS ? "quizFailed" : state.attempts ? "quizWrong" : "quizAsk") });
+  return false;
 }
 
 function userCommands(language) {
@@ -519,7 +582,7 @@ async function saveUserLanguage(chatId, language, messageId, originId, generatio
   });
   await telegram(env, "sendMessage", {
     chat_id: chatId,
-    text: t(language, "languageSaved") + "\n\n" + userText({ ...env, _userLanguage: language }, "welcome", "WELCOME_MESSAGE")
+    text: t(language, "languageSaved") + "\n\n" + await userText({ ...env, _userLanguage: language }, "welcome")
   });
 }
 
@@ -624,9 +687,20 @@ function cacheSettings(env, list, row) {
     patterns, compiled: patterns.map(compilePattern), types: readTypeList(row.blocked_types),
     ai: row.ai_filter !== 0, aiThreshold: Number(row.ai_threshold) || 65, learn: row.ai_learn !== 0,
     learned: readLearnedList(row.ai_keywords).filter((item) => !item.off).map((item) => item.word),
+    texts: Object.fromEntries(Object.entries(USER_TEXTS).map(([key, [column]]) => [key, textOrNull(row[column])])),
+    interval: row.message_interval ?? null, quiz: row.quiz_enabled === 1, quizCustom: readQuizCustom(row.quiz_custom),
     expires: Date.now() + SETTINGS_CACHE_MS };
   settingsCache.set(env.BOT_DB, entry);
   return entry;
+}
+
+function readQuizCustom(value) {
+  try {
+    const quiz = JSON.parse(value || "null");
+    return typeof quiz?.question === "string" && Array.isArray(quiz.answers) && quiz.answers.length ? quiz : null;
+  } catch {
+    return null;
+  }
 }
 
 async function readSettings(env) {
@@ -635,7 +709,8 @@ async function readSettings(env) {
       keyword_reply, keyword_reply_message_id, keyword_reply_on,
       manual_block_reply, manual_block_reply_message_id, manual_block_reply_on,
       spam_patterns, spam_patterns_message_id, blocked_types, blocked_types_message_id,
-      ai_filter, ai_threshold, ai_message_id, ai_keywords, ai_keywords_message_id, ai_learn
+      ai_filter, ai_threshold, ai_message_id, ai_keywords, ai_keywords_message_id, ai_learn,
+      welcome_text, blocked_text, rate_limit_text, unsupported_text, message_interval, quiz_enabled, quiz_custom
     FROM bot_settings WHERE id = 1
   `).first();
   if (!row) throw new RetryableError("反垃圾設定遺失，暫停處理");
@@ -652,6 +727,9 @@ async function loadSettings(env) {
   if (cached && cached.expires > Date.now()) return cached;
   return refreshSettings(env);
 }
+
+// For texts and options that have a default to fall back on.
+const optionalSettings = (env) => loadSettings(env).catch(() => null);
 
 // Spam often hides in link targets, buttons, display names or forward sources rather than the text.
 function keywordSources(message) {
@@ -944,7 +1022,8 @@ async function updateListSetting(env, name, order, change) {
 
 // What the admin can be asked to type, and the panel shown afterwards.
 const INPUT_PANELS = { keywords_add: "keywords", keywords_del: "keywords", patterns_add: "regex", patterns_del: "regex",
-  learned_del: "learned", reply: "reply", manual_reply: "reply" };
+  learned_del: "learned", reply: "reply", manual_reply: "reply", quiz_custom: "quiz",
+  ...Object.fromEntries(Object.keys(USER_TEXTS).map((key) => [`txt_${key}`, `txt_${key}`])) };
 
 const topicOf = (message) => message.is_topic_message ? message.message_thread_id : 0;
 
@@ -997,6 +1076,20 @@ async function saveAdminInput(action, value, order, env) {
     await saveSetting(env, REPLY_COLUMNS[action], value, order, `, ${REPLY_COLUMNS[action]}_on = 1`);
     return undefined;
   }
+  if (action.startsWith("txt_")) {
+    if (Array.from(value).length > MAX_CUSTOM_TEXT) return t(language, "textLimit").replace("{max}", MAX_CUSTOM_TEXT);
+    await saveSetting(env, USER_TEXTS[action.slice(4)][0], value, order);
+    return undefined;
+  }
+  if (action === "quiz_custom") {
+    const quiz = parseQuizInput(value);
+    if (!quiz) {
+      return t(language, "quizInvalid").replace("{question}", MAX_QUIZ_QUESTION)
+        .replace("{answers}", MAX_QUIZ_ANSWERS).replace("{answer}", MAX_QUIZ_ANSWER);
+    }
+    await saveSetting(env, "quiz_custom", JSON.stringify(quiz), order);
+    return undefined;
+  }
   const [name, mode] = action.split("_");
   if (name === "learned") {
     const removed = new Set(parseKeywordInput(value).map(normalizeKeyword));
@@ -1009,6 +1102,15 @@ async function saveAdminInput(action, value, order, env) {
   return name === "keywords"
     ? t(language, error).replace("{max}", MAX_KEYWORDS).replace("{length}", MAX_KEYWORD_LENGTH)
     : t(language, error).replace("{max}", MAX_PATTERNS).replace("{length}", MAX_PATTERN_LENGTH);
+}
+
+// The last line holds the accepted answers, everything above it is the question.
+export function parseQuizInput(value) {
+  const lines = String(value).trim().split("\n");
+  const answers = parseKeywordInput(lines.pop());
+  const question = lines.join("\n").trim();
+  return question && Array.from(question).length <= MAX_QUIZ_QUESTION && answers.length && answers.length <= MAX_QUIZ_ANSWERS
+    && answers.every((answer) => Array.from(answer).length <= MAX_QUIZ_ANSWER) ? { question, answers } : null;
 }
 
 function changeKeywords(current, mode, value) {
@@ -1052,7 +1154,9 @@ const REPLY_COLUMNS = { reply: "keyword_reply", manual_reply: "manual_block_repl
 const SETTING_ORDER = { block_notice: "block_notice_message_id", ai_filter: "ai_message_id", ai_threshold: "ai_message_id",
   ai_learn: "ai_message_id",
   keyword_reply: "keyword_reply_message_id", keyword_reply_on: "keyword_reply_message_id",
-  manual_block_reply: "manual_block_reply_message_id", manual_block_reply_on: "manual_block_reply_message_id" };
+  manual_block_reply: "manual_block_reply_message_id", manual_block_reply_on: "manual_block_reply_message_id",
+  ...Object.fromEntries([...Object.values(USER_TEXTS).map(([column]) => column), "message_interval", "quiz_enabled", "quiz_custom"]
+    .map((column) => [column, "custom_message_id"])) };
 
 // Older or retried changes never overwrite a newer setting.
 async function saveSetting(env, column, value, order, also = "") {
@@ -1091,7 +1195,8 @@ function aiStatusText(settings, env, language) {
     : t(language, "aiOff");
 }
 
-const PANEL_BACK = { main: null, filters: "main", blocked: "main", status: "main", help: "main",
+const PANEL_BACK = { main: null, custom: "main", interval: "custom", quiz: "custom",
+  ...Object.fromEntries(Object.keys(USER_TEXTS).map((key) => [`txt_${key}`, "custom"])), filters: "main", blocked: "main", status: "main", help: "main",
   keywords: "filters", regex: "filters", types: "filters", ai: "filters", reply: "filters",
   learned: "filters", learned_clear: "learned", keywords_clear: "keywords", patterns_clear: "regex" };
 
@@ -1110,7 +1215,8 @@ async function buildPanel(name, env, page = 0) {
   if (name === "main") {
     text = say(env.ADMIN_GROUP_ID ? "adminReadyTopic" : "adminReadyDirect");
     rows.push([button(`🛡 ${say("menu_filters")}`, "m:filters"), button(`🚫 ${say("menu_blocked")}`, "m:blocked")],
-      [button(`📊 ${say("menu_status")}`, "m:status"), button(`ℹ️ ${say("menu_help")}`, "m:help")]);
+      [button(`🎛 ${say("menu_custom")}`, "m:custom"), button(`📊 ${say("menu_status")}`, "m:status")],
+      [button(`ℹ️ ${say("menu_help")}`, "m:help")]);
   } else if (name === "help") {
     text = say(env.ADMIN_GROUP_ID ? "adminHelpTopic" : "adminHelpDirect");
   } else if (name === "status") {
@@ -1166,6 +1272,32 @@ async function buildPanel(name, env, page = 0) {
         + say("aiControls").replace("{model}", AI_MODEL);
       rows.push([button(withValue("🤖", "filterAi", say(settings.ai ? "filterOn" : "filterOff")), `s:ai:${settings.ai ? 0 : 1}`)],
         AI_THRESHOLD_CHOICES.map((value) => button(`${value === settings.aiThreshold ? "✅ " : ""}${value}%`, `s:threshold:${value}`)));
+    } else if (name === "custom") {
+      text = `${say("menu_custom")}\n\n${say("customFooter")}`;
+      const isCustom = (key) => say(settings.texts[key] || env[USER_TEXTS[key][1]] ? "customized" : "byDefault");
+      const textButton = (icon, key) => button(withValue(icon, `txt_${key}`, isCustom(key)), `m:txt_${key}`);
+      rows.push([textButton("👋", "welcome"), textButton("🚫", "blockedNotice")],
+        [textButton("⏱", "rateLimit"), textButton("📎", "unsupportedMessage")],
+        [button(withValue("🧮", "quizTitle", say(settings.quiz ? "filterOn" : "filterOff")), "m:quiz"),
+          button(withValue("⏳", "intervalTitle", say("seconds").replace("{count}", messageInterval(settings, env))), "m:interval")]);
+    } else if (name.startsWith("txt_")) {
+      const key = name.slice(4);
+      text = `${say(name)}${say("fieldSeparator")}\n${await userText(env, key)}\n\n`
+        + `${say(`${name}_hint`)}\n${say("textLanguage").replace("{language}", USER_LANGUAGES[language || "zh"])}`;
+      rows.push([button(`✏️ ${say("edit")}`, `i:${name}`),
+        ...(settings.texts[key] ? [button(`♻️ ${say("restoreDefault")}`, `s:${name}:0`)] : [])]);
+    } else if (name === "quiz") {
+      const quiz = settings.quizCustom;
+      text = [`${say("quizTitle")}${say("fieldSeparator")}${say(settings.quiz ? "filterOn" : "filterOff")}`, "",
+        ...(quiz ? [`${say("quizCurrent")}${say("fieldSeparator")}`, quiz.question,
+          `${say("quizAnswers")}${say("fieldSeparator")}${quiz.answers.join(", ")}`] : [say("quizArithmetic")]),
+        "", say("quizControls").replace("{max}", MAX_QUIZ_ATTEMPTS)].join("\n");
+      rows.push([button(withValue("🧮", "quizTitle", say(settings.quiz ? "filterOn" : "filterOff")), `s:quiz:${settings.quiz ? 0 : 1}`)],
+        [button(`✏️ ${say("quizEdit")}`, "i:quiz_custom"), ...(quiz ? [button(`♻️ ${say("quizReset")}`, "s:quiz_custom:0")] : [])]);
+    } else if (name === "interval") {
+      const current = messageInterval(settings, env);
+      text = `${say("intervalTitle")}${say("fieldSeparator")}${say("seconds").replace("{count}", current)}\n\n${say("intervalControls")}`;
+      rows.push(INTERVAL_CHOICES.map((value) => button(`${value === current ? "✅ " : ""}${value}`, `s:interval:${value}`)));
     } else if (name === "reply") {
       text = blockReplyText(settings, language);
       rows.push([button(`✏️ ${say("editReply")}`, "i:reply"), button(`✏️ ${say("editManualReply")}`, "i:manual_reply")]);
@@ -1254,6 +1386,22 @@ async function runSettingButton(action, value, env) {
   if (Object.hasOwn(REPLY_COLUMNS, action)) {
     await saveSetting(env, `${REPLY_COLUMNS[action]}_on`, on ? 1 : 0, order);
     return "reply";
+  }
+  if (action === "quiz") {
+    await saveSetting(env, "quiz_enabled", on ? 1 : 0, order);
+    return "quiz";
+  }
+  if (action === "quiz_custom") {
+    await saveSetting(env, "quiz_custom", null, order);
+    return "quiz";
+  }
+  if (action === "interval") {
+    if (INTERVAL_CHOICES.includes(Number(value))) await saveSetting(env, "message_interval", Number(value), order);
+    return "interval";
+  }
+  if (action.startsWith("txt_") && Object.hasOwn(USER_TEXTS, action.slice(4))) {
+    await saveSetting(env, USER_TEXTS[action.slice(4)][0], null, order);
+    return action;
   }
   if (action === "ai") await saveSetting(env, "ai_filter", on ? 1 : 0, order);
   else if (action === "threshold" && AI_THRESHOLD_CHOICES.includes(Number(value))) {
@@ -2009,7 +2157,7 @@ async function notifyStoppedUpdate(update, env) {
 async function sendRateLimitNotice(chatId, env) {
   await telegram(env, "sendMessage", {
     chat_id: chatId,
-    text: userText(env, "rateLimit", "RATE_LIMIT_MESSAGE")
+    text: await userText(env, "rateLimit")
   });
 }
 
@@ -2042,7 +2190,7 @@ async function notifyUserCopyFailure(chatId, error, env) {
     || isGroupUnavailable(error, env)) return;
   await telegram(env, "sendMessage", {
     chat_id: chatId,
-    text: userText(env, "unsupportedMessage", "UNSUPPORTED_MESSAGE")
+    text: await userText(env, "unsupportedMessage")
   }).catch(() => {});
 }
 
@@ -2439,6 +2587,9 @@ async function readiness(env) {
           AND ai_filter IN (0, 1) AND ai_threshold BETWEEN 50 AND 99 AND ai_message_id >= 0
           AND ai_keywords IS NOT NULL AND ai_keywords_message_id >= 0 AND ai_learn IN (0, 1)
           AND input_prompts IS NOT NULL
+          AND quiz_enabled IN (0, 1) AND custom_message_id >= 0 AND (message_interval IS NULL OR message_interval >= 0)
+          AND length(COALESCE(welcome_text, '') || COALESCE(blocked_text, '') || COALESCE(rate_limit_text, '')
+            || COALESCE(unsupported_text, '') || COALESCE(quiz_custom, '')) >= 0
           AND keyword_reply_on IN (0, 1) AND manual_block_reply_on IN (0, 1)
           AND manual_block_reply_message_id >= 0) AS settings_ok
     `).first();

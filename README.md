@@ -22,7 +22,7 @@ Version: v1.8.0 · License: [GPL-3.0-only](LICENSE)
 >
 > 遵守下方公開內容規則。Token 僅透過本機安全輸入或 Secret 欄位處理，不放入聊天、輸出或 Git；私有資料留在受 Git 忽略的位置。未經我要求，不覆寫既有設定、重建資源、輪替憑證、刪除還原備份、改寫程式、推送 GitHub 或建立 Release／tag。
 >
-> 一般訊息直接轉送，不設驗證；垃圾訊息用關鍵字黑名單處理。升級時先套用所有待執行的資料庫遷移，並用測試帳號確認 `/start` 顯示歡迎與語言按鈕、歡迎訊息的按鈕可切換並保存三語偏好、一般訊息直接轉送；再由管理者在「過濾設定 → 關鍵字」加入測試詞，確認含該詞的訊息不轉送且自動封鎖，最後在封鎖清單解除測試帳號並移除測試詞。
+> 一般訊息直接轉送，答題驗證預設關閉；垃圾訊息用關鍵字黑名單處理。升級時先套用所有待執行的資料庫遷移，並用測試帳號確認 `/start` 顯示歡迎與語言按鈕、歡迎訊息的按鈕可切換並保存三語偏好、一般訊息直接轉送；再由管理者在「過濾設定 → 關鍵字」加入測試詞，確認含該詞的訊息不轉送且自動封鎖，最後在封鎖清單解除測試帳號並移除測試詞。
 >
 > 最後檢查 `/health`、`/ready`、Webhook 和安全探針，指導我用非管理者帳號完成私訊往返測試。管理者私訊 `/start` 開啟選單，再點「處理狀態」確認。遇到阻礙時說明原因及下一個操作，不把未驗證項目當作完成。交付 Bot 連結、Worker 網址、模式、語言、驗證結果與憑證保管位置，不顯示秘密值。
 
@@ -84,7 +84,7 @@ Cloudflare API Token 需要該帳戶的 Workers Scripts Edit 和 D1 Edit 權限�
 | `MESSAGE_INTERVAL_SECONDS` | Text，可選 | 一般訊息間隔，預設 2 秒，範圍 0–60 |
 | `TIME_ZONE` | Text，可選 | 自動封鎖通知與封鎖清單的時區，IANA 名稱如 `Asia/Taipei`，預設 `UTC` |
 
-未設定的提示訊息使用對應語言的預設翻譯；自訂文字只覆蓋部署語言，最多 4096 字元，其他語言仍使用內建翻譯。[清理排程](https://developers.cloudflare.com/workers/configuration/cron-triggers/)在 `triggers.crons` 調整，採 UTC；範例 `17 3 * * *` 是每日 03:17 UTC，不是使用者本機時間。關閉排程也會停用定期清理。
+未設定的提示訊息使用對應語言的預設翻譯；自訂文字只覆蓋部署語言，最多 4096 字元，其他語言仍使用內建翻譯。這四種文字和訊息間隔也能在「自訂設定」用按鈕修改，按鈕的設定優先於變數。[清理排程](https://developers.cloudflare.com/workers/configuration/cron-triggers/)在 `triggers.crons` 調整，採 UTC；範例 `17 3 * * *` 是每日 03:17 UTC，不是使用者本機時間。關閉排程也會停用定期清理。
 
 ```powershell
 if (-not (Test-Path -LiteralPath private-credentials/telegram-webhook-secret.dpapi)) {
@@ -129,14 +129,14 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 | 位置 | 顯示內容 |
 |---|---|
 | 使用者私訊 Bot | 歡迎訊息與語言按鈕 |
-| 管理者私訊 Bot，或管理群組的 General | 管理選單：過濾設定、封鎖清單、處理狀態、使用說明 |
+| 管理者私訊 Bot，或管理群組的 General | 管理選單：過濾設定、封鎖清單、自訂設定、處理狀態、使用說明 |
 | 管理群組的使用者話題 | 使用者資訊，下方是封鎖與關閉話題按鈕 |
 | 管理者私訊中，回覆 Bot 轉來的訊息 | 該使用者的資訊與封鎖按鈕 |
 
 - **封鎖與關閉話題**：按鈕在每個話題開頭的使用者資訊下方；私訊模式則在每位使用者的資訊下方。較早開的話題沒有按鈕時，開啟一次管理選單，就會替最近 10 個未封鎖的話題補上。封鎖要再按一次確認。
 - **解除封鎖**：在封鎖清單點一下對方的 ID 複製，再於私訊或管理群組任一處傳送 `/unblock USER_ID`；也可點封鎖通知上的按鈕。這個指令不列在輸入框旁的選單。
 - **開關類設定**：通知、訊息類型、AI 與門檻直接點按鈕切換。
-- **需要打字的設定**：關鍵字、正則與回覆文字，點按鈕後選單會變成輸入提示，**直接傳送內容**即可（不必回覆），10 分鐘內有效。按「返回」、改點其他按鈕或傳送指令就會取消。
+- **需要打字的設定**：關鍵字、正則、回覆文字、自訂文字與題目，點按鈕後選單會變成輸入提示，**直接傳送內容**即可（不必回覆），10 分鐘內有效。按「返回」、改點其他按鈕或傳送指令就會取消。
 
 按鈕與輸入只接受管理者操作。
 
@@ -150,9 +150,28 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 
 處理狀態顯示近 24 小時的處理數與 Webhook 待處理數，排除查詢本身，並顯示最近成功轉送距今多久及近 24 小時最近異常的簡短原因。這些資訊只在手動查詢時從既有紀錄讀取，不新增輪詢、資料表或排程；轉送時間以仍保留的對照為準。
 
+### 自訂設定
+
+在「自訂設定」用按鈕修改，保存在 D1，不必重新部署；沒改過的使用變數或內建預設。
+
+- **文字**：歡迎語、封鎖提示、過快提示、無法轉送提示。每則最多 1000 字，可多行，可恢復預設。只用於部署語言的使用者，其他語言使用內建翻譯。
+- **傳訊間隔**：同一位使用者兩則訊息的最短間隔，可選 0、2、5、10、30 秒，0 是不限制。
+
+<a id="zh-quiz"></a>
+
+**答題驗證**（預設關閉）：開啟後，第一次傳訊的人要先答對問題，才能聯絡管理者。
+
+- 預設是隨機加法題。也可以自訂一個題目：最後一行是答案，多個用逗號分隔，答對任一個就通過，不分大小寫與全半形。
+- 題目 10 分鐘內有效。答錯 5 次後要等 10 分鐘，期間不回應。
+- 答對前的訊息不轉送也不保存，答對後請對方重新傳送。
+- 已轉送過訊息、管理者回覆過或解除過封鎖的人不用回答。
+- 答對前仍會比對關鍵字、AI 黑名單與正則，命中就封鎖；訊息類型與 AI 判斷在答對後才檢查，可減少 AI 用量。
+
+這只能擋住不會答題的自動程式，擋不住真人或有針對性的程式。
+
 ### 關鍵字黑名單
 
-一般使用者直接傳訊即可，沒有驗證或答題。使用者的文字、媒體說明、隱藏在文字下的連結、訊息按鈕、顯示名稱或轉貼來源含黑名單中任一關鍵字時，Bot 不轉送，並自動封鎖該使用者（預設不回覆，可在「封鎖回覆」設定）。比對不分大小寫與全半形，忽略不可見字元；英文與數字須整個單字相符（`ad` 不會命中 `address`），中日文沒有詞的邊界，出現即算，太短的中文詞可能誤擋。封鎖後 1 小時內不回應，之後沿用一般封鎖提示；誤判時在封鎖清單解除。使用者把已轉送的訊息編輯成含關鍵字時，同樣不同步並封鎖。相簿逐則判斷，觸發封鎖後其餘項目不再轉送，已送出的不撤回。
+一般使用者直接傳訊即可；需要時可開啟[答題驗證](#zh-quiz)。使用者的文字、媒體說明、隱藏在文字下的連結、訊息按鈕、顯示名稱或轉貼來源含黑名單中任一關鍵字時，Bot 不轉送，並自動封鎖該使用者（預設不回覆，可在「封鎖回覆」設定）。比對不分大小寫與全半形，忽略不可見字元；英文與數字須整個單字相符（`ad` 不會命中 `address`），中日文沒有詞的邊界，出現即算，太短的中文詞可能誤擋。封鎖後 1 小時內不回應，之後沿用一般封鎖提示；誤判時在封鎖清單解除。使用者把已轉送的訊息編輯成含關鍵字時，同樣不同步並封鎖。相簿逐則判斷，觸發封鎖後其餘項目不再轉送，已送出的不撤回。
 
 在「過濾設定 → 關鍵字」查看、加入、移除或清空名單；加入與移除可一次輸入多個，用逗號分隔（半形、全形都可以）。最多 100 個、每個 30 字以內，重複的自動略過。名單保存在 D1，修改無須重新部署。
 
@@ -177,7 +196,7 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 
 規則與類型檢查都在記憶體內進行，不增加 D1 用量。
 
-升級前套用 `0008_keyword_blocklist.sql`、`0009_block_notice.sql`、`0010_group_fallback.sql`、`0011_keyword_exemption.sql`、`0012_spam_filters.sql`、`0013_ai_keywords.sql`、`0014_input_prompts.sql` 與 `0015_block_reply_switch.sql`；`0015` 新增封鎖回覆的開關，既有內容維持開啟；`0014` 記錄正在等待輸入的設定；`0013` 新增 AI 黑名單並預設開啟 AI 加詞；`0012` 預設開啟四種訊息類型的封鎖與 AI 判斷；`0011` 會把已被管理者回覆過的既有使用者設為免比對。原有的算術驗證已移除，舊的 `CAPTCHA_ENABLED` 變數會被忽略；舊資料欄位保留不刪。升級時仍在答題的使用者之後直接轉送，暫存的第一則訊息不再補送。
+升級前套用 `0008_keyword_blocklist.sql`、`0009_block_notice.sql`、`0010_group_fallback.sql`、`0011_keyword_exemption.sql`、`0012_spam_filters.sql`、`0013_ai_keywords.sql`、`0014_input_prompts.sql`、`0015_block_reply_switch.sql` 與 `0016_custom_settings.sql`；`0016` 新增自訂設定，答題驗證預設關閉，不受舊設定影響；`0015` 新增封鎖回覆的開關，既有內容維持開啟；`0014` 記錄正在等待輸入的設定；`0013` 新增 AI 黑名單並預設開啟 AI 加詞；`0012` 預設開啟四種訊息類型的封鎖與 AI 判斷；`0011` 會把已被管理者回覆過的既有使用者設為免比對。v1.3 的舊算術驗證已移除，舊的 `CAPTCHA_ENABLED` 變數會被忽略；舊資料欄位保留不刪。升級時仍在答題的使用者之後直接轉送，暫存的第一則訊息不再補送。
 
 ### 資料與限制
 
@@ -230,7 +249,7 @@ Telegram の個別チャットを管理者へ転送し、Bot を通して返信�
 >
 > 下の公開ルールを守り、Token はローカルの安全な入力か Secret 欄だけで扱い、チャット・出力・Git に含めないでください。私有データは Git の対象外に置きます。依頼なしに既存設定の上書き、リソースの再作成、認証情報の更新、復旧用バックアップの削除、コード変更、GitHub への push、Release／tag の作成をしないでください。
 >
-> 通常のメッセージは確認なしで転送し、迷惑メッセージはキーワードのブロックリストで扱ってください。未適用のデータベース移行を先に適用し、テストアカウントで `/start` の案内と言語ボタン、歓迎メッセージのボタンによる3言語の選択と保存、通常メッセージの転送を試してください。その後、管理者が「フィルター設定 → キーワード」でテスト用の語を追加し、その語を含むメッセージが転送されず自動ブロックされることを確認し、最後にブロック一覧でテストアカウントを解除して語を削除してください。
+> 通常のメッセージはそのまま転送し（質問による確認は既定でオフ）、迷惑メッセージはキーワードのブロックリストで扱ってください。未適用のデータベース移行を先に適用し、テストアカウントで `/start` の案内と言語ボタン、歓迎メッセージのボタンによる3言語の選択と保存、通常メッセージの転送を試してください。その後、管理者が「フィルター設定 → キーワード」でテスト用の語を追加し、その語を含むメッセージが転送されず自動ブロックされることを確認し、最後にブロック一覧でテストアカウントを解除して語を削除してください。
 >
 > 最後に `/health`、`/ready`、Webhook、安全なプローブを確認し、管理者以外のアカウントで送信と返信を試せるよう案内してください。管理者には Bot との個別チャットで `/start` を送ってもらい、「処理状況」を確認してください。止まったら理由と次の操作を説明し、未確認の項目を完了扱いにしないでください。Bot のリンク、Worker URL、モード、言語、検証結果、認証情報の保管場所をまとめ、秘密の値は表示しないでください。
 
@@ -292,7 +311,7 @@ Cloudflare Worker の Variables and Secrets に次を設定します。
 | `MESSAGE_INTERVAL_SECONDS` | Text、省略可 | 通常メッセージの間隔。既定は 2 秒、範囲は 0–60 |
 | `TIME_ZONE` | Text、省略可 | 自動ブロック通知とブロック一覧のタイムゾーン。`Asia/Tokyo` などの IANA 名、既定は `UTC` |
 
-未設定の案内は対応する言語の既定の翻訳を使います。カスタム文はデプロイ言語だけに適用し、最大 4096 文字です。他言語には組み込みの翻訳を使います。[クリーンアップのスケジュール](https://developers.cloudflare.com/workers/configuration/cron-triggers/)は `triggers.crons` で変更し、時刻は UTC です。例の `17 3 * * *` は毎日 03:17 UTC で、ユーザーの現地時刻ではありません。スケジュールを無効にすると定期クリーンアップも停止します。
+未設定の案内は対応する言語の既定の翻訳を使います。カスタム文はデプロイ言語だけに適用し、最大 4096 文字です。他言語には組み込みの翻訳を使います。この4種類の文言と送信間隔は「カスタム設定」のボタンでも変更でき、ボタンの設定が変数より優先されます。[クリーンアップのスケジュール](https://developers.cloudflare.com/workers/configuration/cron-triggers/)は `triggers.crons` で変更し、時刻は UTC です。例の `17 3 * * *` は毎日 03:17 UTC で、ユーザーの現地時刻ではありません。スケジュールを無効にすると定期クリーンアップも停止します。
 
 ```powershell
 if (-not (Test-Path -LiteralPath private-credentials/telegram-webhook-secret.dpapi)) {
@@ -337,14 +356,14 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 | 場所 | 表示内容 |
 |---|---|
 | Bot との個別チャット（ユーザー） | 開始時のメッセージと言語ボタン |
-| Bot との個別チャット（管理者）、または管理グループの General | 管理メニュー：フィルター設定、ブロック一覧、処理状況、使い方 |
+| Bot との個別チャット（管理者）、または管理グループの General | 管理メニュー：フィルター設定、ブロック一覧、カスタム設定、処理状況、使い方 |
 | 管理グループのユーザートピック | ユーザー情報と、その下にブロック・トピックを閉じるボタン |
 | 管理者の個別チャットで、転送されたメッセージへの返信 | そのユーザーの情報とブロックボタン |
 
 - **ブロックとトピックを閉じる**：ボタンは各トピック先頭のユーザー情報の下にあります。個別チャットモードでは各ユーザー情報の下にあります。以前のトピックにボタンがない場合は、管理メニューを一度開くと、ブロックしていない直近10件に追加します。ブロックは確認のためもう一度押します。
 - **ブロック解除**：ブロック一覧で相手の ID をタップしてコピーし、個別チャットか管理グループのどこかで `/unblock USER_ID` を送ります。ブロック通知のボタンも使えます。このコマンドは入力欄横のメニューには表示しません。
 - **切り替え式の設定**：通知、メッセージの種類、AI としきい値はボタンで切り替えます。
-- **入力が必要な設定**：キーワード、正規表現、返信文は、ボタンを押すとメニューが入力案内に変わるので、**そのまま内容を送信**します（返信は不要）。10分以内に送信してください。「戻る」、別のボタン、コマンドで取り消せます。
+- **入力が必要な設定**：キーワード、正規表現、返信文、カスタムの案内、質問は、ボタンを押すとメニューが入力案内に変わるので、**そのまま内容を送信**します（返信は不要）。10分以内に送信してください。「戻る」、別のボタン、コマンドで取り消せます。
 
 ボタンと入力を使えるのは管理者だけです。
 
@@ -358,9 +377,28 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 
 処理状況は過去24時間の件数と Webhook の保留件数を示します。自身のリクエストは集計から除き、最後の転送成功からの経過時間と過去24時間の直近のエラー概要を表示します。手動確認時に既存の記録を読むだけで、ポーリング・テーブル・定期処理は追加しません。転送時刻は保存中の対応情報に基づきます。
 
+### カスタム設定
+
+「カスタム設定」のボタンで変更します。D1 に保存するため再デプロイは不要です。変更していない項目は変数か内蔵の既定値を使います。
+
+- **文言**：開始メッセージ、ブロック時の案内、送信過多の案内、転送不可の案内。各1000文字まで、複数行可で、既定に戻せます。デプロイ言語のユーザーだけに適用し、ほかの言語は内蔵の翻訳を使います。
+- **送信間隔**：同じユーザーのメッセージ間隔の最短秒数を 0、2、5、10、30 から選びます。0 は制限なしです。
+
+<a id="ja-quiz"></a>
+
+**質問による確認**（既定はオフ）：オンにすると、初めて送信する人は質問に正解するまで管理者に連絡できません。
+
+- 既定はランダムな足し算です。質問を1つ設定することもできます。最後の行が答えで、複数はカンマで区切り、どれか1つで正解です。大文字小文字と全角半角は区別しません。
+- 質問は10分間有効です。5回間違えると10分待つ必要があり、その間は応答しません。
+- 正解前のメッセージは転送も保存もしません。正解後に送り直してもらいます。
+- 転送済みの人、管理者が返信した人、ブロックを解除した人には表示しません。
+- 正解前でもキーワード、AI ブロックリスト、正規表現は照合し、一致すればブロックします。メッセージの種類と AI 判定は正解後に確認するため、AI の使用量を減らせます。
+
+防げるのは質問に答えられない自動プログラムだけで、人や狙いを定めたプログラムは防げません。
+
 ### キーワードのブロックリスト
 
-ユーザーは確認や問題なしでそのまま送信できます。テキスト、メディアのキャプション、文字に埋め込まれたリンク、メッセージのボタン、表示名、転送元のいずれかにブロックリストのキーワードが含まれると、Bot は転送せず、そのユーザーを自動でブロックします（既定では返信なし。「ブロック時の返信」で設定可）。大文字小文字・全角半角を区別せず、不可視文字は無視します。英字と数字は単語全体の一致が必要で（`ad` は `address` に一致しません）、中国語・日本語は単語の境界がないため含まれていれば一致し、短すぎる語は誤検知の原因になります。ブロック後1時間は応答せず、その後は通常のブロック通知を使います。誤検知はブロック一覧で解除してください。転送済みメッセージをキーワード入りに編集した場合も同期せずブロックします。アルバムは1件ずつ判定し、ブロック後の残りは転送しません。送信済みの分は取り消しません。
+ユーザーはそのまま送信できます。必要なら[質問による確認](#ja-quiz)をオンにできます。テキスト、メディアのキャプション、文字に埋め込まれたリンク、メッセージのボタン、表示名、転送元のいずれかにブロックリストのキーワードが含まれると、Bot は転送せず、そのユーザーを自動でブロックします（既定では返信なし。「ブロック時の返信」で設定可）。大文字小文字・全角半角を区別せず、不可視文字は無視します。英字と数字は単語全体の一致が必要で（`ad` は `address` に一致しません）、中国語・日本語は単語の境界がないため含まれていれば一致し、短すぎる語は誤検知の原因になります。ブロック後1時間は応答せず、その後は通常のブロック通知を使います。誤検知はブロック一覧で解除してください。転送済みメッセージをキーワード入りに編集した場合も同期せずブロックします。アルバムは1件ずつ判定し、ブロック後の残りは転送しません。送信済みの分は取り消しません。
 
 「フィルター設定 → キーワード」で一覧の確認、追加、削除、全削除ができます。追加と削除はカンマ区切り（半角・全角どちらも可）で複数を一度に入力できます。最大100件、各30文字までで、重複は自動で除外します。一覧は D1 に保存され、変更に再デプロイは不要です。
 
@@ -385,7 +423,7 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 
 ルールと種類の照合はメモリ内で行い、D1 の使用量は増えません。
 
-更新前に `0008_keyword_blocklist.sql`、`0009_block_notice.sql`、`0010_group_fallback.sql`、`0011_keyword_exemption.sql`、`0012_spam_filters.sql`、`0013_ai_keywords.sql`、`0014_input_prompts.sql`、`0015_block_reply_switch.sql` を適用してください。`0015` はブロック時の返信のオン・オフを追加し、既存の内容はオンのままです。`0014` は入力待ちの設定を記録します。`0013` は AI ブロックリストを追加し、AI による追加を既定でオンにします。`0012` は4種類のメッセージの即ブロックと AI 判定を既定で有効にします。`0011` は管理者がすでに返信したユーザーを照合対象から外します。従来の計算確認は削除し、古い `CAPTCHA_ENABLED` 変数は無視されます。古いデータ列は残します。更新時に回答待ちだったユーザーはその後そのまま転送され、一時保存された最初のメッセージは自動転送されません。
+更新前に `0008_keyword_blocklist.sql`、`0009_block_notice.sql`、`0010_group_fallback.sql`、`0011_keyword_exemption.sql`、`0012_spam_filters.sql`、`0013_ai_keywords.sql`、`0014_input_prompts.sql`、`0015_block_reply_switch.sql`、`0016_custom_settings.sql` を適用してください。`0016` はカスタム設定を追加します。質問による確認は以前の設定に関係なくオフです。`0015` はブロック時の返信のオン・オフを追加し、既存の内容はオンのままです。`0014` は入力待ちの設定を記録します。`0013` は AI ブロックリストを追加し、AI による追加を既定でオンにします。`0012` は4種類のメッセージの即ブロックと AI 判定を既定で有効にします。`0011` は管理者がすでに返信したユーザーを照合対象から外します。従来の計算確認は削除し、古い `CAPTCHA_ENABLED` 変数は無視されます。古いデータ列は残します。更新時に回答待ちだったユーザーはその後そのまま転送され、一時保存された最初のメッセージは自動転送されません。
 
 ### データと制限
 
@@ -438,7 +476,7 @@ Give the repository link and this prompt to an AI coding assistant that can read
 >
 > Follow the public-content rules below. Handle tokens only through secure local input or Secret fields, never chat, output, or Git; keep private data in Git-ignored locations. Without my request, do not overwrite existing settings, recreate resources, rotate credentials, delete recovery backups, change source code, push to GitHub, or create a Release/tag.
 >
-> Relay normal messages without any check; handle spam with the keyword blocklist. Apply all pending database migrations before upgrading. With a test account, verify the welcome and language buttons on `/start`, all three saved language choices, and normal relay. Then have the admin add a test word under Filter settings → Keywords, confirm a message containing it is not relayed and the sender is blocked automatically, and finally unblock the test account in Blocked users and remove the word.
+> Relay normal messages directly (the question check is off by default); handle spam with the keyword blocklist. Apply all pending database migrations before upgrading. With a test account, verify the welcome and language buttons on `/start`, all three saved language choices, and normal relay. Then have the admin add a test word under Filter settings → Keywords, confirm a message containing it is not relayed and the sender is blocked automatically, and finally unblock the test account in Blocked users and remove the word.
 >
 > Verify `/health`, `/ready`, webhook status, and the safe runtime probe, then guide me through a real send-and-reply test with a non-admin account. Have the admin send `/start` privately to the bot and open Relay status. If blocked, explain why and give my next action; do not report unverified work as complete. Finish with the bot link, Worker URL, mode, language, checks, and credential storage location, without secret values.
 
@@ -500,7 +538,7 @@ Set these under the Worker's Variables and Secrets in Cloudflare:
 | `MESSAGE_INTERVAL_SECONDS` | Text, optional | Minimum interval for ordinary messages; default 2 seconds, range 0–60 |
 | `TIME_ZONE` | Text, optional | Time zone for auto-block notices and the blocked list, as an IANA name such as `Europe/London`; default `UTC` |
 
-Unset notices use the matching language's defaults. Custom text applies only to the deployment language and is limited to 4096 characters; other languages use built-in translations. Change the [cleanup schedule](https://developers.cloudflare.com/workers/configuration/cron-triggers/) under `triggers.crons`, using UTC: the example `17 3 * * *` means daily at 03:17 UTC, not the user's local time. Disabling the schedule also disables periodic cleanup.
+Unset notices use the matching language's defaults. Custom text applies only to the deployment language and is limited to 4096 characters; other languages use built-in translations. These four texts and the message interval can also be changed under Custom settings in the admin menu, which takes priority over the variables. Change the [cleanup schedule](https://developers.cloudflare.com/workers/configuration/cron-triggers/) under `triggers.crons`, using UTC: the example `17 3 * * *` means daily at 03:17 UTC, not the user's local time. Disabling the schedule also disables periodic cleanup.
 
 ```powershell
 if (-not (Test-Path -LiteralPath private-credentials/telegram-webhook-secret.dpapi)) {
@@ -545,14 +583,14 @@ Apart from `/unblock USER_ID`, everything is done with the buttons from `/start`
 | Where | What appears |
 |---|---|
 | User's private chat with the bot | Welcome message and language buttons |
-| Admin's private chat, or General in the admin group | Admin menu: filter settings, blocked users, relay status, how to use |
+| Admin's private chat, or General in the admin group | Admin menu: filter settings, blocked users, custom settings, relay status, how to use |
 | User topic in the admin group | The user card with block and close buttons under it |
 | Admin's private chat, as a reply to a relayed message | That user's card with a block button |
 
 - **Block and close**: the buttons are under the user card at the top of each topic, or under each user card in private-chat mode. If an older topic has none, open the admin menu once; it adds them to the 10 most recent topics of unblocked users. Blocking asks for a second tap.
 - **Unblock**: in the blocked list, tap the person's ID to copy it, then send `/unblock USER_ID` in private chat or anywhere in the admin group; or tap the button on the block notice. This command is not listed in the menu next to the input box.
 - **Switches**: notices, message types, the AI check, and its threshold change with a tap.
-- **Settings you type**: for keywords, regex rules, and reply texts, the menu turns into a prompt after you tap the button; **just send the value** within 10 minutes, no reply needed. Back, any other button, or a command cancels it.
+- **Settings you type**: for keywords, regex rules, reply texts, custom texts, and the question, the menu turns into a prompt after you tap the button; **just send the value** within 10 minutes, no reply needed. Back, any other button, or a command cancels it.
 
 Only the admin can use the buttons and prompts.
 
@@ -566,9 +604,28 @@ Closing a topic does not block the user. New messages reopen the original topic;
 
 Relay status shows 24-hour counts and pending webhook updates, excluding its own request, plus the time since the latest successful relay and a brief summary of the latest issue in the past 24 hours. It reads existing records only when requested, with no added polling, tables, or schedules. Relay times reflect retained mappings.
 
+### Custom settings
+
+Change these with the buttons under Custom settings. They are stored in D1, so no redeployment is needed; anything unchanged uses its variable or the built-in default.
+
+- **Texts**: welcome message, blocked notice, too-fast notice, and unsupported-message notice. Each can have up to 1000 characters over multiple lines and can be restored to its default. They apply to users of the deployment language; other languages use the built-in translation.
+- **Message interval**: the shortest time between two messages from the same user: 0, 2, 5, 10, or 30 seconds, where 0 means no limit.
+
+<a id="en-quiz"></a>
+
+**Question check** (off by default): when on, first-time senders must answer a question before they can reach the admin.
+
+- The default is a random sum. You can also set one question of your own: the last line holds the answers, separated by commas, and any one of them passes, ignoring case and full/half width.
+- A question is valid for 10 minutes. After 5 wrong answers there is a 10-minute wait without responses.
+- Messages sent before the correct answer are neither relayed nor stored; the sender is asked to send them again.
+- People already relayed, answered by the admin, or unblocked are not asked.
+- Keywords, the AI blocklist, and regex rules still apply before the answer and block on a match. Message types and the AI check run only after it, which saves AI usage.
+
+This stops only automated senders that cannot answer; it does not stop people or programs written for it.
+
 ### Keyword blocklist
 
-Users simply send messages, with no check or question. If a user's text, media caption, hidden link, message button, display name, or forward source contains any keyword on the blocklist, the bot does not relay it and blocks the sender automatically (with no reply unless you set one under Block replies). Matching ignores case, full/half width, and invisible characters. Latin words and numbers must match whole (`ad` does not match `address`); Chinese and Japanese have no word boundaries and match anywhere, so very short CJK keywords can cause false positives. Blocked users get no response for the first hour, then the usual blocked notice. Undo a false positive in the blocked list. Editing a relayed message to include a keyword also blocks the sender without syncing the edit. Albums are checked item by item; after a block, remaining items are not relayed, and items already sent are not withdrawn.
+Users simply send messages; you can switch on a [question check](#en-quiz) if you need one. If a user's text, media caption, hidden link, message button, display name, or forward source contains any keyword on the blocklist, the bot does not relay it and blocks the sender automatically (with no reply unless you set one under Block replies). Matching ignores case, full/half width, and invisible characters. Latin words and numbers must match whole (`ad` does not match `address`); Chinese and Japanese have no word boundaries and match anywhere, so very short CJK keywords can cause false positives. Blocked users get no response for the first hour, then the usual blocked notice. Undo a false positive in the blocked list. Editing a relayed message to include a keyword also blocks the sender without syncing the edit. Albums are checked item by item; after a block, remaining items are not relayed, and items already sent are not withdrawn.
 
 Under Filter settings → Keywords the admin can view, add, remove, or clear keywords; several can be added or removed at once, separated by commas (full-width commas also work). Up to 100 keywords of 30 characters each; duplicates are skipped. The list is stored in D1 and changes need no redeploy.
 
@@ -593,7 +650,7 @@ Any block, automatic or manual, deletes the user's topic; a manual block is conf
 
 Rule and type checks run in memory and add no D1 usage.
 
-Apply `0008_keyword_blocklist.sql`, `0009_block_notice.sql`, `0010_group_fallback.sql`, `0011_keyword_exemption.sql`, `0012_spam_filters.sql`, `0013_ai_keywords.sql`, `0014_input_prompts.sql`, and `0015_block_reply_switch.sql` before upgrading. `0015` adds on/off switches for block replies, leaving existing replies on. `0014` records which setting is waiting for input. `0013` adds the AI blocklist, with AI additions on by default. `0012` turns on blocking of the four message types and the AI check by default. `0011` exempts existing users the admin has already replied to. The arithmetic check was removed, and an old `CAPTCHA_ENABLED` variable is ignored. Old data columns are kept. Users still answering a question when you upgrade are relayed directly afterwards; their staged first message is not replayed.
+Apply `0008_keyword_blocklist.sql`, `0009_block_notice.sql`, `0010_group_fallback.sql`, `0011_keyword_exemption.sql`, `0012_spam_filters.sql`, `0013_ai_keywords.sql`, `0014_input_prompts.sql`, `0015_block_reply_switch.sql`, and `0016_custom_settings.sql` before upgrading. `0016` adds the custom settings; the question check is off whatever the old settings were. `0015` adds on/off switches for block replies, leaving existing replies on. `0014` records which setting is waiting for input. `0013` adds the AI blocklist, with AI additions on by default. `0012` turns on blocking of the four message types and the AI check by default. `0011` exempts existing users the admin has already replied to. The arithmetic check was removed, and an old `CAPTCHA_ENABLED` variable is ignored. Old data columns are kept. Users still answering a question when you upgrade are relayed directly afterwards; their staged first message is not replayed.
 
 ### Data and limits
 

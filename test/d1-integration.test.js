@@ -750,6 +750,8 @@ test("ready 拒絕缺少新 migration 的 D1，套用後恢復", async () => {
     db.database.exec(readFileSync(new URL("../migrations/0014_input_prompts.sql", import.meta.url), "utf8"));
     assert.equal((await worker.fetch(request(), auditEnv(db))).status, 503);
     db.database.exec(readFileSync(new URL("../migrations/0015_block_reply_switch.sql", import.meta.url), "utf8"));
+    assert.equal((await worker.fetch(request(), auditEnv(db))).status, 503);
+    db.database.exec(readFileSync(new URL("../migrations/0016_custom_settings.sql", import.meta.url), "utf8"));
     assert.equal((await worker.fetch(request(), auditEnv(db))).status, 200);
   } finally { db.close(); }
 });
@@ -1739,6 +1741,8 @@ test("三語管理選單只留 /start 入口，所有設定面板都能從按鈕
     await processUpdate({ message: adminInput(11, "keywords_add", "詞") }, env);
     await processUpdate({ message: adminInput(12, "patterns_add", "x+") }, env);
     await processUpdate({ message: adminInput(13, "reply", "再見") }, env);
+    await processUpdate({ message: adminInput(14, "txt_welcome", "長".repeat(1000)) }, env);
+    await processUpdate({ message: adminInput(15, "quiz_custom", `${"題".repeat(500)}\n${Array.from({ length: 10 }, () => "答".repeat(50)).join(",")}`) }, env);
     // Walk every panel from the main one: each has to render, fit Telegram's limits and lead back.
     const pending = ["m:main"], seen = new Set();
     while (pending.length) {
@@ -1762,8 +1766,8 @@ test("三語管理選單只留 /start 入口，所有設定面板都能從按鈕
       }
       if (data !== "m:main") assert.ok(panel.reply_markup.inline_keyboard.at(-1)[0].text.startsWith("↩️ "), data);
     }
-    assert.deepEqual([...seen].sort(), ["ai", "blocked", "filters", "help", "keywords", "keywords_clear", "learned", "learned_clear", "main", "patterns_clear",
-      "regex", "reply", "status", "types"].map((name) => `m:${name}`));
+    assert.deepEqual([...seen].sort(), ["ai", "blocked", "custom", "filters", "help", "interval", "keywords", "keywords_clear", "learned", "learned_clear", "main", "patterns_clear",
+      "quiz", "regex", "reply", "status", "txt_blockedNotice", "txt_rateLimit", "txt_unsupportedMessage", "txt_welcome", "types"].map((name) => `m:${name}`));
   });
 });
 
@@ -2388,7 +2392,7 @@ test("/start 依位置顯示：私訊與 General 是管理選單，話題內是�
     assert.equal(menu.chat_id, chat);
     assert.equal(menu.message_thread_id, undefined);
     assert.equal(menu.text, t("zh", "adminReadyTopic"));
-    assert.deepEqual(buttonData(menu), ["m:filters", "m:blocked", "m:status", "m:help"]);
+    assert.deepEqual(buttonData(menu), ["m:filters", "m:blocked", "m:custom", "m:status", "m:help"]);
   }
   await processUpdate({ message: adminTopicMessage(12, "/start", 72) }, env);
   assert.equal(calls.at(-1).payload.message_thread_id, 72);
@@ -2599,4 +2603,123 @@ test("點編輯後原選單變成提示，下一則訊息直接當作輸入；�
   // Editing the typed value afterwards neither changes the setting nor fails.
   await processUpdate({ edited_message: adminMessage(26, "改字", general) }, env);
   assert.equal(await savedReply(), "新回覆");
+}));
+
+test("自訂文字優先於變數，只用於部署語言，可恢復預設；傳訊間隔可用按鈕調整", () => withDatabaseMock(async (db) => {
+  const env = { ...auditEnv(db), WELCOME_MESSAGE: "變數歡迎", MESSAGE_INTERVAL_SECONDS: "7" }, calls = [];
+  globalThis.fetch = recordCalls(calls);
+  const welcome = async (id) => {
+    calls.length = 0;
+    await processUpdate({ message: userMessage(id, { text: "/start" }) }, env);
+    return lastText(calls);
+  };
+  assert.equal(await welcome(10), "變數歡迎");
+  await processUpdate({ message: adminInput(11, "txt_welcome", "你好 $& <b>\n第二行") }, env);
+  assert.equal(await welcome(12), "你好 $& <b>\n第二行");
+  await processUpdate({ message: adminInput(13, "txt_welcome", "長".repeat(1001)) }, env);
+  assert.ok(lastText(calls).startsWith("⚠️ " + t("zh", "textLimit").replace("{max}", 1000)));
+  db.database.exec("INSERT INTO users(user_id,language,created_at,updated_at) VALUES ('2','en',1,1)");
+  assert.equal(await welcome(14), t("en", "welcome"));
+  db.database.exec("DELETE FROM users");
+  await nextTick(); await processUpdate({ callback_query: adminTap("s:txt_welcome:0") }, env);
+  assert.equal(await welcome(15), "變數歡迎");
+
+  let later = 0;
+  for (const [action, column] of [["txt_blockedNotice", "blocked_text"], ["txt_rateLimit", "rate_limit_text"], ["txt_unsupportedMessage", "unsupported_text"]]) {
+    await processUpdate({ message: adminInput(20, action, action, { date: Math.floor(Date.now() / 1000) + ++later * 5 }) }, env);
+    assert.equal((await db.prepare(`SELECT ${column} AS value FROM bot_settings`).first()).value, action);
+  }
+  db.database.exec("INSERT INTO users(user_id,blocked,created_at,updated_at) VALUES ('2',1,1,1)");
+  calls.length = 0;
+  await processUpdate({ message: userMessage(21, { text: "在嗎" }) }, env);
+  assert.equal(lastText(calls), "txt_blockedNotice");
+
+  db.database.exec("UPDATE bot_settings SET custom_message_id = 0");
+  await processUpdate({ callback_query: adminTap("m:interval") }, env);
+  assert.ok(lastText(calls).includes("7 秒"));
+  await processUpdate({ callback_query: adminTap("s:interval:30") }, env);
+  await nextTick(); await processUpdate({ callback_query: adminTap("s:interval:99") }, env);
+  assert.equal((await db.prepare("SELECT message_interval FROM bot_settings").first()).message_interval, 30);
+  const other = (id) => userMessage(id, { chat: { id: 3, type: "private" }, from: { id: 3, is_bot: false, first_name: "乙" }, text: "你好" });
+  await processUpdate({ message: other(30) }, env);
+  calls.length = 0;
+  await processUpdate({ message: other(31) }, env);
+  assert.deepEqual(calls.map((call) => call.payload.text), ["txt_rateLimit"]);
+}));
+
+test("答題驗證預設關閉，舊的 captcha_enabled 不會打開它；開啟後答對才轉送，既有聯絡人不受影響", () => withDatabaseMock(async (db) => {
+  seedAuditUser(db);
+  db.database.exec("UPDATE users SET captcha_verified = 1; UPDATE bot_settings SET captcha_enabled = 1");
+  const calls = [], ai = { asked: 0 };
+  const env = { ...auditEnv(db), MESSAGE_INTERVAL_SECONDS: "0", AI: { run: async () => { ai.asked++; return { response: "{\"is_spam\": false, \"confidence\": 0}" }; } } };
+  globalThis.fetch = recordCalls(calls);
+  const from = (user, id, extra) => processUpdate({ message: userMessage(id, { chat: { id: user, type: "private" }, from: { id: user, is_bot: false, first_name: "丙" }, ...extra }) }, env);
+  const relayed = () => calls.splice(0).filter((call) => call.method === "copyMessage").length;
+  const row = (user) => db.prepare("SELECT * FROM users WHERE user_id = ?").bind(String(user)).first();
+  const question = (code) => `${Math.floor(code / 100)} + ${code % 100} = ?`;
+  const answer = (code) => String(Math.floor(code / 100) + code % 100);
+  await from(3, 10, { text: "你好" });
+  assert.equal(relayed(), 1);
+
+  await processUpdate({ callback_query: adminTap("s:quiz:1") }, env);
+  calls.length = 0; ai.asked = 0;
+  await from(2, 11, { text: "舊聯絡人" });
+  await from(3, 12, { text: "剛才轉送過" });
+  assert.equal(relayed(), 2);
+
+  ai.asked = 0;
+  await from(4, 20, { text: "想請教" });
+  let code = (await row(4)).captcha_code;
+  assert.equal(lastText(calls), t("zh", "quizAsk").replace("{question}", question(code)));
+  // A retried update repeats the same question; media while waiting is ignored and costs no attempt.
+  await from(4, 20, { text: "想請教" });
+  assert.ok(lastText(calls).includes(question(code)));
+  calls.length = 0;
+  await from(4, 21, { photo: [{}] });
+  assert.deepEqual([calls.length, (await row(4)).captcha_attempts], [0, 0]);
+  await from(4, 22, { text: "不知道" });
+  code = (await row(4)).captcha_code;
+  assert.equal(lastText(calls), t("zh", "quizWrong").replace("{question}", question(code)));
+  await from(4, 23, { text: ` ${answer(code).replace(/\d/g, (digit) => String.fromCharCode(0xff10 + Number(digit)))} ` });
+  assert.equal(lastText(calls), t("zh", "quizPassed"));
+  await from(4, 23, { text: answer(code) });
+  assert.equal(relayed(), 0);
+  assert.equal(ai.asked, 0);
+  await from(4, 24, { text: "正式內容" });
+  assert.deepEqual([relayed(), ai.asked], [1, 1]);
+
+  // Five wrong answers mean a silent wait, then a new question.
+  for (let id = 30; id < 36; id++) await from(5, id, { text: "錯" });
+  assert.equal(lastText(calls), t("zh", "quizFailed"));
+  calls.length = 0;
+  await from(5, 36, { text: "錯" });
+  assert.equal(calls.length, 0);
+  db.database.exec("UPDATE users SET captcha_until = 1 WHERE user_id = '5'");
+  await from(5, 37, { text: "再來" });
+  assert.ok(lastText(calls).includes(question((await row(5)).captcha_code)));
+  assert.equal((await row(5)).captcha_attempts, 0);
+
+  // Text rules still block, and an unblocked user is not asked.
+  await processUpdate({ message: adminInput(40, "keywords_add", "加群") }, env);
+  await from(6, 41, { text: "加群" });
+  assert.equal(await isBlocked(db, "6"), 1);
+  await processUpdate({ message: adminMessage(42, "/unblock 6") }, env);
+  calls.length = 0;
+  await from(6, 43, { text: "正常" });
+  assert.equal(relayed(), 1);
+
+  // A question set by the admin, with several accepted answers; closing the check lets everyone through.
+  await processUpdate({ message: adminInput(50, "quiz_custom", "只有題目", { date: Math.floor(Date.now() / 1000) + 5 }) }, env);
+  assert.ok(lastText(calls).startsWith("⚠️ "));
+  await processUpdate({ message: adminInput(51, "quiz_custom", "花 $& 的顏色？\n（一個字）\n紅,Red", { date: Math.floor(Date.now() / 1000) + 5 }) }, env);
+  await from(7, 52, { text: "嗨" });
+  assert.ok(lastText(calls).includes("花 $& 的顏色？\n（一個字）"));
+  await from(7, 53, { text: "RED" });
+  assert.equal(lastText(calls), t("zh", "quizPassed"));
+  db.database.exec("UPDATE bot_settings SET custom_message_id = 0");
+  await processUpdate({ callback_query: adminTap("s:quiz_custom:0") }, env);
+  await nextTick(); await processUpdate({ callback_query: adminTap("s:quiz:0") }, env);
+  calls.length = 0;
+  await from(8, 60, { text: "直接聯絡" });
+  assert.equal(relayed(), 1);
 }));
