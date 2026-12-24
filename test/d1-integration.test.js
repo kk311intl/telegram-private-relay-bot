@@ -1741,7 +1741,6 @@ test("三語管理選單只留 /start 入口，所有設定面板都能從按鈕
     await processUpdate({ message: adminInput(11, "keywords_add", "詞") }, env);
     await processUpdate({ message: adminInput(12, "patterns_add", "x+") }, env);
     await processUpdate({ message: adminInput(13, "reply", "再見") }, env);
-    await processUpdate({ message: adminInput(14, "txt_welcome", "長".repeat(1000)) }, env);
     // Walk every panel from the main one: each has to render, fit Telegram's limits and lead back.
     const pending = ["m:main"], seen = new Set();
     while (pending.length) {
@@ -1765,8 +1764,8 @@ test("三語管理選單只留 /start 入口，所有設定面板都能從按鈕
       }
       if (data !== "m:main") assert.ok(panel.reply_markup.inline_keyboard.at(-1)[0].text.startsWith("↩️ "), data);
     }
-    assert.deepEqual([...seen].sort(), ["ai", "blocked", "custom", "filters", "help", "interval", "keywords", "keywords_clear", "learned", "learned_clear", "main", "manual_reply", "patterns_clear",
-      "regex", "reply", "status", "txt_blockedNotice", "txt_rateLimit", "txt_unsupportedMessage", "txt_welcome", "types"].map((name) => `m:${name}`));
+    assert.deepEqual([...seen].sort(), ["ai", "blocked", "filters", "help", "interval", "keywords", "keywords_clear", "learned", "learned_clear", "main", "patterns_clear",
+      "regex", "reply", "status", "types"].map((name) => `m:${name}`));
   });
 });
 
@@ -2112,7 +2111,7 @@ test("投票、待辦清單、帶按鈕的訊息與聯絡人名片預設直接�
       await nextTick(); await processUpdate({ callback_query: adminTap(`s:type_${type}:0`) }, env);
     }
     assert.deepEqual(calls.filter((call) => call.method === "editMessageText").at(-1).payload.reply_markup.inline_keyboard.flat().map((item) => item.text.slice(0, 1)),
-      ["⬜", "✅", "✅", "⬜", "↩"]);
+      ["❌", "✅", "✅", "❌", "↩"]);
     await processUpdate({ message: userMessage(20, cases[3][1]) }, env);
     assert.notEqual(await isBlocked(db), 1);
     for (const type of ["contact", "poll"]) {
@@ -2394,7 +2393,7 @@ test("/start 依位置顯示：私訊與 General 是管理選單，話題內是�
     assert.equal(menu.chat_id, chat);
     assert.equal(menu.message_thread_id, undefined);
     assert.equal(menu.text, t("zh", "adminReadyTopic"));
-    assert.deepEqual(buttonData(menu), ["m:filters", "m:custom", "m:blocked", "m:status", "m:help"]);
+    assert.deepEqual(buttonData(menu), ["m:filters", "m:reply", "m:blocked", "m:status", "m:help"]);
   }
   await processUpdate({ message: adminTopicMessage(12, "/start", 72) }, env);
   assert.equal(calls.at(-1).payload.message_thread_id, 72);
@@ -2607,36 +2606,33 @@ test("點編輯後原選單變成提示，下一則訊息直接當作輸入；�
   assert.equal(await savedReply(), "新回覆");
 }));
 
-test("自訂文字優先於變數，只用於部署語言，可恢復預設；傳訊間隔可用按鈕調整", () => withDatabaseMock(async (db) => {
-  const env = { ...auditEnv(db), WELCOME_MESSAGE: "變數歡迎", MESSAGE_INTERVAL_SECONDS: "7" }, calls = [];
+test("提示文字只由變數設定，只用於部署語言；選單不能修改；傳訊間隔可用按鈕調整", () => withDatabaseMock(async (db) => {
+  const env = { ...auditEnv(db), WELCOME_MESSAGE: "變數歡迎", BLOCKED_MESSAGE: "變數封鎖", RATE_LIMIT_MESSAGE: "變數過快", MESSAGE_INTERVAL_SECONDS: "7" }, calls = [];
   globalThis.fetch = recordCalls(calls);
   const welcome = async (id) => {
     calls.length = 0;
     await processUpdate({ message: userMessage(id, { text: "/start" }) }, env);
     return lastText(calls);
   };
+  // Texts saved from the menu of v1.9.0 no longer apply, and its buttons lead to the main menu.
+  db.database.exec("UPDATE bot_settings SET welcome_text = '舊設定'");
   assert.equal(await welcome(10), "變數歡迎");
-  await processUpdate({ message: adminInput(11, "txt_welcome", "你好 $& <b>\n第二行") }, env);
-  assert.equal(await welcome(12), "你好 $& <b>\n第二行");
-  await processUpdate({ message: adminInput(13, "txt_welcome", "長".repeat(1001)) }, env);
-  assert.ok(lastText(calls).startsWith("⚠️ " + t("zh", "textLimit").replace("{max}", 1000)));
   db.database.exec("INSERT INTO users(user_id,language,created_at,updated_at) VALUES ('2','en',1,1)");
   assert.equal(await welcome(14), t("en", "welcome"));
   db.database.exec("DELETE FROM users");
-  await nextTick(); await processUpdate({ callback_query: adminTap("s:txt_welcome:0") }, env);
-  assert.equal(await welcome(15), "變數歡迎");
-
-  let later = 0;
-  for (const [action, column] of [["txt_blockedNotice", "blocked_text"], ["txt_rateLimit", "rate_limit_text"], ["txt_unsupportedMessage", "unsupported_text"]]) {
-    await processUpdate({ message: adminInput(20, action, action, { date: Math.floor(Date.now() / 1000) + ++later * 5 }) }, env);
-    assert.equal((await db.prepare(`SELECT ${column} AS value FROM bot_settings`).first()).value, action);
+  for (const old of ["m:custom", "m:txt_welcome", "m:manual_reply"]) {
+    calls.length = 0;
+    await processUpdate({ callback_query: adminTap(old) }, env);
+    assert.deepEqual(buttonData(calls[0].payload), ["m:filters", "m:reply", "m:blocked", "m:status", "m:help"], old);
   }
+  calls.length = 0;
+  await processUpdate({ callback_query: adminTap("i:txt_welcome") }, env);
+  assert.deepEqual(calls.map((call) => call.method), ["answerCallbackQuery"]);
   db.database.exec("INSERT INTO users(user_id,blocked,created_at,updated_at) VALUES ('2',1,1,1)");
   calls.length = 0;
   await processUpdate({ message: userMessage(21, { text: "在嗎" }) }, env);
-  assert.equal(lastText(calls), "txt_blockedNotice");
+  assert.equal(lastText(calls), "變數封鎖");
 
-  db.database.exec("UPDATE bot_settings SET custom_message_id = 0");
   await processUpdate({ callback_query: adminTap("m:interval") }, env);
   assert.ok(lastText(calls).includes("7 秒"));
   await processUpdate({ callback_query: adminTap("s:interval:30") }, env);
@@ -2646,7 +2642,7 @@ test("自訂文字優先於變數，只用於部署語言，可恢復預設；�
   await processUpdate({ message: other(30) }, env);
   calls.length = 0;
   await processUpdate({ message: other(31) }, env);
-  assert.deepEqual(calls.map((call) => call.payload.text), ["txt_rateLimit"]);
+  assert.deepEqual(calls.map((call) => call.payload.text), ["變數過快"]);
 }));
 
 test("答題驗證預設關閉，舊的 captcha_enabled 不會打開它；開啟後答對才轉送、答錯封鎖，既有聯絡人不受影響", () => withDatabaseMock(async (db) => {
@@ -2758,7 +2754,7 @@ test("AI 門檻升級：新安裝預設 70，舊值進位到新的選項", () =>
   }
 }));
 
-test("選單規則一致：✅／⬜ 的按鈕原地切換並留在同一頁，其他按鈕不會改設定", () => withDatabaseMock(async (db) => {
+test("選單規則一致：✅／❌ 的按鈕原地切換並留在同一頁，其他按鈕不會改設定", () => withDatabaseMock(async (db) => {
   const env = { ...auditEnv(db), AI: { run: async () => ({ response: "" }) } }, calls = [];
   globalThis.fetch = recordCalls(calls);
   db.database.prepare("UPDATE bot_settings SET keyword_reply = '甲', manual_block_reply = '乙'").run();
@@ -2768,17 +2764,31 @@ test("選單規則一致：✅／⬜ 的按鈕原地切換並留在同一頁，�
     return calls.find((call) => call.method === "editMessageText").payload;
   };
   const buttons = (panel) => panel.reply_markup.inline_keyboard.flat();
-  for (const name of ["filters", "learned", "ai", "types", "reply", "manual_reply"]) {
-    const switches = buttons(await tap(`m:${name}`)).filter((item) => /^(✅|⬜) (?!\d)/u.test(item.text));
+  for (const name of ["filters", "learned", "ai", "types", "reply"]) {
+    const switches = buttons(await tap(`m:${name}`)).filter((item) => /^(✅|❌) (?!\d)/u.test(item.text));
     assert.ok(switches.length, name);
     for (const { text, callback_data } of switches) {
       const target = callback_data.at(-1);
-      assert.equal(text.startsWith("⬜"), target === "1", text);
+      assert.equal(text.startsWith("❌"), target === "1", text);
       const next = buttons(await tap(callback_data)).find((item) => item.callback_data === `${callback_data.slice(0, -1)}${1 - target}`);
-      assert.equal(next?.text, `${target === "1" ? "✅" : "⬜"}${text.slice(1)}`, callback_data);
+      const [state, flipped] = target === "1" ? ["filterOff", "filterOn"] : ["filterOn", "filterOff"];
+      assert.ok(text.endsWith(`：${t("zh", state)}`), text);
+      assert.equal(next?.text, `${target === "1" ? "✅" : "❌"}${text.slice(1).replace(t("zh", state), t("zh", flipped))}`, callback_data);
     }
   }
-  for (const name of ["main", "filters", "custom"]) for (const item of buttons(await tap(`m:${name}`))) {
-    assert.ok(/^(✅|⬜)/u.test(item.text) === item.callback_data.startsWith("s:"), item.text);
+  for (const name of ["main", "filters"]) for (const item of buttons(await tap(`m:${name}`))) {
+    assert.ok(/^(✅|❌)/u.test(item.text) === item.callback_data.startsWith("s:"), item.text);
   }
 }));
+
+test("處理狀態的 Webhook 待處理數不含這次查詢本身", async () => {
+  for (const [reported, shown] of [[0, 0], [1, 0], [3, 2]]) await withDatabaseMock(async (db) => {
+    let text;
+    globalThis.fetch = async (url, init) => {
+      if (String(url).endsWith("/getWebhookInfo")) return telegramResponse({ pending_update_count: reported });
+      text = JSON.parse(init.body).text || text; return telegramResponse(true);
+    };
+    assert.equal((await worker.fetch(callbackRequest(8200, adminTap("m:status")), auditEnv(db))).status, 200);
+    assert.ok(text.includes(`${t("zh", "statusPending")}：${shown}\n`), text);
+  });
+});

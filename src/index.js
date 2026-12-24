@@ -21,7 +21,6 @@ const INPUT_WINDOW_SECONDS = 600;
 const AI_THRESHOLD_CHOICES = [60, 70, 80, 90];
 const GROUP_ALERT_SECONDS = 3600;
 const MAX_BLOCK_REPLY_LENGTH = 1000;
-const MAX_CUSTOM_TEXT = 1000;
 const INTERVAL_CHOICES = [0, 2, 5, 10, 30];
 const QUIZ_SECONDS = 600;
 // A second message sent right after the first is usually typed before the question was seen.
@@ -51,10 +50,10 @@ const MAX_RETIRED = 200;
 const EVERYDAY_WORDS = /你好|您好|哈囉|哈喽|请问|請問|谢谢|謝謝|在吗|在嗎|早上|晚上|今天|明天|昨天|怎么|怎麼|什么|什麼|可以|没有|沒有|联系|聯繫|聯絡|微信|电报|電報|群组|群組|朋友|老板|老闆|管理员|管理員|客服|广告|廣告|推广|推廣|交易所|四件套|上门服务|こんにちは|ありがとう|お願い|すみません|hello|thank|please|telegram|whatsapp|wechat|https?|www/;
 // The model often picks sales talk that ordinary people use too. These parts do not count toward a phrase being specific.
 const GENERIC_PARTS = /认识|認識|知り合|合作|项目|項目|价格|價格|优惠|優惠|收费|收費|免费|免費|了解|瞭解|兴趣|興趣|满意|滿意|付款|汇率|匯率|稳定|穩定|长期|長期|专业|專業|服务|服務|需要|老师|老師|本人|简单|簡單|簡単|興味|紹介|稼げる|便宜|质量|品質|保证|保證|欢迎|歡迎|咨询|諮詢/g;
-// Texts the admin can replace: the settings column, and the Worker variable used while that is empty.
+// Worker variables that replace the built-in texts.
 const USER_TEXTS = {
-  welcome: ["welcome_text", "WELCOME_MESSAGE"], blockedNotice: ["blocked_text", "BLOCKED_MESSAGE"],
-  rateLimit: ["rate_limit_text", "RATE_LIMIT_MESSAGE"], unsupportedMessage: ["unsupported_text", "UNSUPPORTED_MESSAGE"]
+  welcome: "WELCOME_MESSAGE", blockedNotice: "BLOCKED_MESSAGE",
+  rateLimit: "RATE_LIMIT_MESSAGE", unsupportedMessage: "UNSUPPORTED_MESSAGE"
 };
 const USER_LANGUAGES = { zh: "中文", en: "English", ja: "日本語" };
 let botIdentity;
@@ -317,7 +316,9 @@ async function buildStatusText(env) {
   let pending = t(env.BOT_LANGUAGE, "unknown");
   try {
     const webhook = await telegram(env, "getWebhookInfo", {});
-    pending = String(webhook.pending_update_count ?? pending);
+    // Telegram counts the tap being answered right now as pending until this request ends.
+    const count = webhook.pending_update_count;
+    if (Number.isFinite(count)) pending = String(Math.max(0, count - (env._updateLease ? 1 : 0)));
   } catch (error) {
     console.log(JSON.stringify({ event: "admin_status_webhook_unavailable", error: sanitizeError(error) }));
   }
@@ -372,7 +373,7 @@ async function processUserMessage(message, env) {
       try {
         await telegram(env, "sendMessage", {
           chat_id: message.chat.id,
-          text: await userText(env, "blockedNotice")
+          text: userText(env, "blockedNotice")
         });
       } catch (error) {
         await releaseBlockedNotice(env.BOT_DB, userId, now).catch(() => {});
@@ -391,7 +392,7 @@ async function processUserMessage(message, env) {
     });
     await telegram(env, "sendMessage", {
       chat_id: message.chat.id,
-      text: await userText(env, "welcome"),
+      text: userText(env, "welcome"),
       reply_markup: languageKeyboard(message, user)
     });
     return;
@@ -477,10 +478,10 @@ async function relayUserMessageToTopic(message, user, env, now) {
 }
 
 // Custom texts are written in one language, so users of the other languages keep the built-in translation.
-async function userText(env, key) {
+function userText(env, key) {
   const language = env._userLanguage || env.BOT_LANGUAGE || "zh";
   if (language !== (env.BOT_LANGUAGE || "zh")) return t(language, key);
-  return (await optionalSettings(env))?.texts[key] || env[USER_TEXTS[key][1]] || t(language, key);
+  return env[USER_TEXTS[key]] || t(language, key);
 }
 
 function messageInterval(settings, env) {
@@ -590,7 +591,7 @@ async function saveUserLanguage(chatId, language, messageId, originId, generatio
   });
   await telegram(env, "sendMessage", {
     chat_id: chatId,
-    text: t(language, "languageSaved") + "\n\n" + await userText({ ...env, _userLanguage: language }, "welcome")
+    text: t(language, "languageSaved") + "\n\n" + userText({ ...env, _userLanguage: language }, "welcome")
   });
 }
 
@@ -695,7 +696,6 @@ function cacheSettings(env, list, row) {
     patterns, compiled: patterns.map(compilePattern), types: readTypeList(row.blocked_types),
     ai: row.ai_filter !== 0, aiThreshold: Number(row.ai_threshold) || 70, learn: row.ai_learn !== 0,
     learned: readLearnedList(row.ai_keywords).filter((item) => !item.off).map((item) => item.word),
-    texts: Object.fromEntries(Object.entries(USER_TEXTS).map(([key, [column]]) => [key, textOrNull(row[column])])),
     interval: row.message_interval ?? null, quiz: row.quiz_enabled === 1,
     expires: Date.now() + SETTINGS_CACHE_MS };
   settingsCache.set(env.BOT_DB, entry);
@@ -709,7 +709,7 @@ async function readSettings(env) {
       manual_block_reply, manual_block_reply_message_id, manual_block_reply_on,
       spam_patterns, spam_patterns_message_id, blocked_types, blocked_types_message_id,
       ai_filter, ai_threshold, ai_message_id, ai_keywords, ai_keywords_message_id, ai_learn,
-      welcome_text, blocked_text, rate_limit_text, unsupported_text, message_interval, quiz_enabled
+      message_interval, quiz_enabled
     FROM bot_settings WHERE id = 1
   `).first();
   if (!row) throw new RetryableError("反垃圾設定遺失，暫停處理");
@@ -1028,8 +1028,7 @@ async function updateListSetting(env, name, order, change) {
 
 // What the admin can be asked to type, and the panel shown afterwards.
 const INPUT_PANELS = { keywords_add: "keywords", keywords_del: "keywords", patterns_add: "regex", patterns_del: "regex",
-  learned_del: "learned", reply: "reply", manual_reply: "manual_reply",
-  ...Object.fromEntries(Object.keys(USER_TEXTS).map((key) => [`txt_${key}`, `txt_${key}`])) };
+  learned_del: "learned", reply: "reply", manual_reply: "reply" };
 
 const topicOf = (message) => message.is_topic_message ? message.message_thread_id : 0;
 
@@ -1080,11 +1079,6 @@ async function saveAdminInput(action, value, order, env) {
     }
     // New text also switches the reply on.
     await saveSetting(env, REPLY_COLUMNS[action], value, order, `, ${REPLY_COLUMNS[action]}_on = 1`);
-    return undefined;
-  }
-  if (action.startsWith("txt_")) {
-    if (Array.from(value).length > MAX_CUSTOM_TEXT) return t(language, "textLimit").replace("{max}", MAX_CUSTOM_TEXT);
-    await saveSetting(env, USER_TEXTS[action.slice(4)][0], value, order);
     return undefined;
   }
   const [name, mode] = action.split("_");
@@ -1143,8 +1137,7 @@ const SETTING_ORDER = { block_notice: "block_notice_message_id", ai_filter: "ai_
   ai_learn: "ai_message_id",
   keyword_reply: "keyword_reply_message_id", keyword_reply_on: "keyword_reply_message_id",
   manual_block_reply: "manual_block_reply_message_id", manual_block_reply_on: "manual_block_reply_message_id",
-  ...Object.fromEntries([...Object.values(USER_TEXTS).map(([column]) => column), "message_interval", "quiz_enabled"]
-    .map((column) => [column, "custom_message_id"])) };
+  message_interval: "custom_message_id", quiz_enabled: "custom_message_id" };
 
 // Older or retried changes never overwrite a newer setting.
 async function saveSetting(env, column, value, order, also = "") {
@@ -1157,8 +1150,8 @@ async function saveSetting(env, column, value, order, also = "") {
 
 // The block replies as the panels need them; both have an on/off switch that keeps the text.
 const BLOCK_REPLIES = {
-  reply: { icon: "🤖", title: "editReply", value: "reply", on: "replyOn", texts: ["blockReplyCurrent", "blockReplyPaused", "blockReplyEmpty"] },
-  manual_reply: { icon: "✋", title: "editManualReply", value: "manualReply", on: "manualReplyOn",
+  reply: { title: "editReply", value: "reply", on: "replyOn", texts: ["blockReplyCurrent", "blockReplyPaused", "blockReplyEmpty"] },
+  manual_reply: { title: "editManualReply", value: "manualReply", on: "manualReplyOn",
     texts: ["manualReplyCurrent", "manualReplyPaused", "manualReplyEmpty"] }
 };
 
@@ -1180,19 +1173,18 @@ function aiStatusText(settings, env, language) {
     : t(language, "aiOff");
 }
 
-const PANEL_BACK = { main: null, custom: "main", reply: "custom", manual_reply: "custom",
-  ...Object.fromEntries(Object.keys(USER_TEXTS).map((key) => [`txt_${key}`, "custom"])), filters: "main", blocked: "main", status: "main", help: "main",
+const PANEL_BACK = { main: null, filters: "main", reply: "main", blocked: "main", status: "main", help: "main",
   keywords: "filters", regex: "filters", types: "filters", ai: "filters", interval: "filters",
   learned: "filters", learned_clear: "learned", keywords_clear: "keywords", patterns_clear: "regex" };
 
 // Every admin panel: a short text plus the buttons for that place, edited in place when a button is tapped.
-// Buttons marked ✅ or ⬜ switch something right there; buttons with other icons open a panel or do what they say.
+// Buttons marked ✅ or ❌ switch something right there; buttons with other icons open a panel or do what they say.
 async function buildPanel(name, env, page = 0) {
   const language = env.BOT_LANGUAGE;
   const say = (key) => t(language, key);
   const button = (text, data) => ({ text, callback_data: data });
   const withValue = (icon, key, value) => `${icon} ${say(key)}${say("fieldSeparator")}${value}`;
-  const toggle = (key, on, action) => button(`${on ? "✅" : "⬜"} ${say(key)}`, `s:${action}:${on ? 0 : 1}`);
+  const toggle = (key, on, action) => button(withValue(on ? "✅" : "❌", key, say(on ? "filterOn" : "filterOff")), `s:${action}:${on ? 0 : 1}`);
   const listButtons = (list, items) => [
     [button(`➕ ${say("add")}`, `i:${list}_add`), ...(items.length ? [button(`➖ ${say("remove")}`, `i:${list}_del`)] : [])],
     ...(items.length ? [[button(`🗑 ${say("clearAll")}`, `m:${list}_clear`)]] : [])
@@ -1201,7 +1193,7 @@ async function buildPanel(name, env, page = 0) {
   let text, parse_mode;
   if (name === "main") {
     text = say(env.ADMIN_GROUP_ID ? "adminReadyTopic" : "adminReadyDirect");
-    rows.push([button(`🛡 ${say("menu_filters")}`, "m:filters"), button(`💬 ${say("menu_custom")}`, "m:custom")],
+    rows.push([button(`🛡 ${say("menu_filters")}`, "m:filters"), button(`💬 ${say("menu_reply")}`, "m:reply")],
       [button(`🚫 ${say("menu_blocked")}`, "m:blocked"), button(`📊 ${say("menu_status")}`, "m:status")],
       [button(`ℹ️ ${say("menu_help")}`, "m:help")]);
   } else if (name === "help") {
@@ -1258,32 +1250,18 @@ async function buildPanel(name, env, page = 0) {
         + say("aiControls").replace("{model}", AI_MODEL);
       rows.push([toggle("filterAi", settings.ai, "ai")],
         AI_THRESHOLD_CHOICES.map((value) => button(`${value === settings.aiThreshold ? "✅ " : ""}${value}%`, `s:threshold:${value}`)));
-    } else if (name === "custom") {
-      text = `${say("menu_custom")}\n\n${say("customFooter")}`;
-      const isCustom = (key) => say(settings.texts[key] || env[USER_TEXTS[key][1]] ? "customized" : "byDefault");
-      const textButton = (icon, key) => button(withValue(icon, `txt_${key}`, isCustom(key)), `m:txt_${key}`);
-      const replyButton = (key) => {
-        const { icon, title, value, on } = BLOCK_REPLIES[key];
-        return button(withValue(icon, title, say(!settings[value] ? "notSet" : settings[on] ? "filterOn" : "filterOff")), `m:${key}`);
-      };
-      rows.push([textButton("👋", "welcome"), textButton("⏱", "rateLimit")],
-        [textButton("📎", "unsupportedMessage"), textButton("🚫", "blockedNotice")],
-        [replyButton("reply"), replyButton("manual_reply")]);
-    } else if (name.startsWith("txt_")) {
-      const key = name.slice(4);
-      text = `${say(name)}${say("fieldSeparator")}\n${await userText(env, key)}\n\n`
-        + `${say(`${name}_hint`)}\n${say("textLanguage").replace("{language}", USER_LANGUAGES[language || "zh"])}`;
-      rows.push([button(`✏️ ${say("edit")}`, `i:${name}`),
-        ...(settings.texts[key] ? [button(`♻️ ${say("restoreDefault")}`, `s:${name}:0`)] : [])]);
     } else if (name === "interval") {
       const current = messageInterval(settings, env);
       text = `${say("intervalTitle")}${say("fieldSeparator")}${say("seconds").replace("{count}", current)}\n\n${say("intervalControls")}`;
       rows.push(INTERVAL_CHOICES.map((value) => button(`${value === current ? "✅ " : ""}${value}`, `s:interval:${value}`)));
-    } else if (Object.hasOwn(BLOCK_REPLIES, name)) {
-      const { title, value, on, texts: [current, paused, empty] } = BLOCK_REPLIES[name];
-      text = `${settings[value] ? `${say(settings[on] ? current : paused)}\n${settings[value]}` : say(empty)}\n\n${say("blockReplyControls")}`;
-      if (settings[value]) rows.push([toggle(title, settings[on], name)]);
-      rows.push([button(`✏️ ${say("edit")}`, `i:${name}`)]);
+    } else if (name === "reply") {
+      const parts = [];
+      for (const [key, { title, value, on, texts: [current, paused, empty] }] of Object.entries(BLOCK_REPLIES)) {
+        parts.push(settings[value] ? `${say(settings[on] ? current : paused)}\n${settings[value]}` : say(empty));
+        rows.push(settings[value] ? [toggle(title, settings[on], key), button(`✏️ ${say("edit")}`, `i:${key}`)]
+          : [button(withValue("✏️", title, say("notSet")), `i:${key}`)]);
+      }
+      text = [...parts, say("blockReplyControls")].join("\n\n");
     }
   }
   if (PANEL_BACK[name]) rows.push([button(`↩️ ${say("back")}`, `m:${PANEL_BACK[name]}`)]);
@@ -1328,7 +1306,8 @@ async function processAdminCallback(query, env) {
     if (kind !== "i") await cancelInput(env);
     const place = { chat_id: query.message.chat.id, message_id: query.message.message_id };
     const showPanel = async (name, number) => {
-      if (!Object.hasOwn(PANEL_BACK, name)) return;
+      // Buttons of an older menu may name a panel that is gone; those lead to the main menu.
+      if (!Object.hasOwn(PANEL_BACK, name)) name = "main";
       await editIgnoringUnchanged(env, "editMessageText", { ...place, ...await buildPanel(name, env, Number(number) || 0) });
     };
     if (kind === "u") toast = await runUserButton(action, value, place, env);
@@ -1364,7 +1343,7 @@ async function runSettingButton(action, value, env) {
   }
   if (Object.hasOwn(REPLY_COLUMNS, action)) {
     await saveSetting(env, `${REPLY_COLUMNS[action]}_on`, on ? 1 : 0, order);
-    return action;
+    return "reply";
   }
   if (action === "quiz") {
     await saveSetting(env, "quiz_enabled", on ? 1 : 0, order);
@@ -1373,10 +1352,6 @@ async function runSettingButton(action, value, env) {
   if (action === "interval") {
     if (INTERVAL_CHOICES.includes(Number(value))) await saveSetting(env, "message_interval", Number(value), order);
     return "interval";
-  }
-  if (action.startsWith("txt_") && Object.hasOwn(USER_TEXTS, action.slice(4))) {
-    await saveSetting(env, USER_TEXTS[action.slice(4)][0], null, order);
-    return action;
   }
   if (action === "ai") await saveSetting(env, "ai_filter", on ? 1 : 0, order);
   else if (action === "threshold" && AI_THRESHOLD_CHOICES.includes(Number(value))) {
@@ -2133,7 +2108,7 @@ async function notifyStoppedUpdate(update, env) {
 async function sendRateLimitNotice(chatId, env) {
   await telegram(env, "sendMessage", {
     chat_id: chatId,
-    text: await userText(env, "rateLimit")
+    text: userText(env, "rateLimit")
   });
 }
 
@@ -2166,7 +2141,7 @@ async function notifyUserCopyFailure(chatId, error, env) {
     || isGroupUnavailable(error, env)) return;
   await telegram(env, "sendMessage", {
     chat_id: chatId,
-    text: await userText(env, "unsupportedMessage")
+    text: userText(env, "unsupportedMessage")
   }).catch(() => {});
 }
 
@@ -2564,8 +2539,6 @@ async function readiness(env) {
           AND ai_keywords IS NOT NULL AND ai_keywords_message_id >= 0 AND ai_learn IN (0, 1)
           AND input_prompts IS NOT NULL
           AND quiz_enabled IN (0, 1) AND custom_message_id >= 0 AND (message_interval IS NULL OR message_interval >= 0)
-          AND length(COALESCE(welcome_text, '') || COALESCE(blocked_text, '') || COALESCE(rate_limit_text, '')
-            || COALESCE(unsupported_text, '')) >= 0
           AND keyword_reply_on IN (0, 1) AND manual_block_reply_on IN (0, 1)
           AND manual_block_reply_message_id >= 0) AS settings_ok
     `).first();
