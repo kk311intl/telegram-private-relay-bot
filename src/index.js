@@ -18,7 +18,7 @@ const BLOCKED_NAME_WIDTH = 10;
 const BLOCKED_REASON_WIDTH = 16;
 const TOPIC_CARD_REFRESH_LIMIT = 10;
 const INPUT_WINDOW_SECONDS = 600;
-const AI_THRESHOLD_CHOICES = [65, 75, 85, 95];
+const AI_THRESHOLD_CHOICES = [60, 70, 80, 90];
 const GROUP_ALERT_SECONDS = 3600;
 const MAX_BLOCK_REPLY_LENGTH = 1000;
 const MAX_CUSTOM_TEXT = 1000;
@@ -693,7 +693,7 @@ function cacheSettings(env, list, row) {
     reply: textOrNull(row.keyword_reply), replyOn: row.keyword_reply_on !== 0,
     manualReply: textOrNull(row.manual_block_reply), manualReplyOn: row.manual_block_reply_on !== 0,
     patterns, compiled: patterns.map(compilePattern), types: readTypeList(row.blocked_types),
-    ai: row.ai_filter !== 0, aiThreshold: Number(row.ai_threshold) || 65, learn: row.ai_learn !== 0,
+    ai: row.ai_filter !== 0, aiThreshold: Number(row.ai_threshold) || 70, learn: row.ai_learn !== 0,
     learned: readLearnedList(row.ai_keywords).filter((item) => !item.off).map((item) => item.word),
     texts: Object.fromEntries(Object.entries(USER_TEXTS).map(([key, [column]]) => [key, textOrNull(row[column])])),
     interval: row.message_interval ?? null, quiz: row.quiz_enabled === 1,
@@ -1028,7 +1028,7 @@ async function updateListSetting(env, name, order, change) {
 
 // What the admin can be asked to type, and the panel shown afterwards.
 const INPUT_PANELS = { keywords_add: "keywords", keywords_del: "keywords", patterns_add: "regex", patterns_del: "regex",
-  learned_del: "learned", reply: "reply", manual_reply: "reply",
+  learned_del: "learned", reply: "reply", manual_reply: "manual_reply",
   ...Object.fromEntries(Object.keys(USER_TEXTS).map((key) => [`txt_${key}`, `txt_${key}`])) };
 
 const topicOf = (message) => message.is_topic_message ? message.message_thread_id : 0;
@@ -1155,15 +1155,12 @@ async function saveSetting(env, column, value, order, also = "") {
   return refreshSettings(env);
 }
 
-function blockReplyText({ reply, replyOn, manualReply, manualReplyOn }, language) {
-  return [
-    reply ? `${t(language, replyOn ? "blockReplyCurrent" : "blockReplyPaused")}\n${reply}` : t(language, "blockReplyEmpty"),
-    "",
-    manualReply ? `${t(language, manualReplyOn ? "manualReplyCurrent" : "manualReplyPaused")}\n${manualReply}` : t(language, "manualReplyEmpty"),
-    "",
-    t(language, "blockReplyControls")
-  ].join("\n");
-}
+// The block replies as the panels need them; both have an on/off switch that keeps the text.
+const BLOCK_REPLIES = {
+  reply: { icon: "🤖", title: "editReply", value: "reply", on: "replyOn", texts: ["blockReplyCurrent", "blockReplyPaused", "blockReplyEmpty"] },
+  manual_reply: { icon: "✋", title: "editManualReply", value: "manualReply", on: "manualReplyOn",
+    texts: ["manualReplyCurrent", "manualReplyPaused", "manualReplyEmpty"] }
+};
 
 function patternLines(list, language) {
   return list.length ? [t(language, "patternList").replace("{count}", list.length),
@@ -1183,17 +1180,19 @@ function aiStatusText(settings, env, language) {
     : t(language, "aiOff");
 }
 
-const PANEL_BACK = { main: null, custom: "main", interval: "custom",
+const PANEL_BACK = { main: null, custom: "main", reply: "custom", manual_reply: "custom",
   ...Object.fromEntries(Object.keys(USER_TEXTS).map((key) => [`txt_${key}`, "custom"])), filters: "main", blocked: "main", status: "main", help: "main",
-  keywords: "filters", regex: "filters", types: "filters", ai: "filters", reply: "filters",
+  keywords: "filters", regex: "filters", types: "filters", ai: "filters", interval: "filters",
   learned: "filters", learned_clear: "learned", keywords_clear: "keywords", patterns_clear: "regex" };
 
 // Every admin panel: a short text plus the buttons for that place, edited in place when a button is tapped.
+// Buttons marked ✅ or ⬜ switch something right there; buttons with other icons open a panel or do what they say.
 async function buildPanel(name, env, page = 0) {
   const language = env.BOT_LANGUAGE;
   const say = (key) => t(language, key);
   const button = (text, data) => ({ text, callback_data: data });
   const withValue = (icon, key, value) => `${icon} ${say(key)}${say("fieldSeparator")}${value}`;
+  const toggle = (key, on, action) => button(`${on ? "✅" : "⬜"} ${say(key)}`, `s:${action}:${on ? 0 : 1}`);
   const listButtons = (list, items) => [
     [button(`➕ ${say("add")}`, `i:${list}_add`), ...(items.length ? [button(`➖ ${say("remove")}`, `i:${list}_del`)] : [])],
     ...(items.length ? [[button(`🗑 ${say("clearAll")}`, `m:${list}_clear`)]] : [])
@@ -1202,8 +1201,8 @@ async function buildPanel(name, env, page = 0) {
   let text, parse_mode;
   if (name === "main") {
     text = say(env.ADMIN_GROUP_ID ? "adminReadyTopic" : "adminReadyDirect");
-    rows.push([button(`🛡 ${say("menu_filters")}`, "m:filters"), button(`🚫 ${say("menu_blocked")}`, "m:blocked")],
-      [button(`🎛 ${say("menu_custom")}`, "m:custom"), button(`📊 ${say("menu_status")}`, "m:status")],
+    rows.push([button(`🛡 ${say("menu_filters")}`, "m:filters"), button(`💬 ${say("menu_custom")}`, "m:custom")],
+      [button(`🚫 ${say("menu_blocked")}`, "m:blocked"), button(`📊 ${say("menu_status")}`, "m:status")],
       [button(`ℹ️ ${say("menu_help")}`, "m:help")]);
   } else if (name === "help") {
     text = say(env.ADMIN_GROUP_ID ? "adminHelpTopic" : "adminHelpDirect");
@@ -1220,23 +1219,23 @@ async function buildPanel(name, env, page = 0) {
     if (name === "filters") {
       const count = (list) => say("filterCount").replace("{count}", list.length);
       const ai = settings.ai && typeof env.AI?.run === "function" ? `${settings.aiThreshold}%` : say("filterOff");
-      text = `${say("filterTitle")}\n\n${say("filterFooter")}`;
+      text = [say("menu_filters"), "", say("filterFooter"), "", `${say("quizTitle")}${say("fieldSeparator")}${say("quizControls")}`,
+        "", say("switchHint")].join("\n");
       rows.push(
         [button(withValue("🔤", "filterKeywords", count(settings.list)), "m:keywords"),
           button(withValue("🧩", "filterPatterns", count(settings.patterns)), "m:regex")],
+        [button(withValue("🤖", "filterAi", ai), "m:ai"),
+          button(withValue("🧠", "filterLearned", count(settings.learned)), "m:learned")],
         [button(withValue("📦", "filterTypes", count(settings.types)), "m:types"),
-          button(withValue("🤖", "filterAi", ai), "m:ai")],
-        [button(withValue("🧠", "filterLearned", count(settings.learned)), "m:learned"),
-          button(withValue(settings.notify ? "🔔" : "🔕", "filterNotice", say(settings.notify ? "filterOn" : "filterOff")),
-            `s:notice:${settings.notify ? 0 : 1}`)],
-        [button(`💬 ${say("filterReply")}`, "m:reply")]
+          button(withValue("⏳", "intervalTitle", say("seconds").replace("{count}", messageInterval(settings, env))), "m:interval")],
+        [toggle("quizTitle", settings.quiz, "quiz"), toggle("filterNotice", settings.notify, "notice")]
       );
     } else if (name === "keywords") {
       text = keywordsText(settings.list, language);
       rows.push(...listButtons("keywords", settings.list));
     } else if (name === "learned") {
       text = learnedText(settings, language);
-      rows.push([button(withValue("🧠", "learnSwitch", say(settings.learn ? "filterOn" : "filterOff")), `s:learn:${settings.learn ? 0 : 1}`)]);
+      rows.push([toggle("learnSwitch", settings.learn, "learn")]);
       if (settings.learned.length) {
         rows.push([button(`➖ ${say("remove")}`, "i:learned_del"), button(`🗑 ${say("clearAll")}`, "m:learned_clear")]);
       }
@@ -1252,22 +1251,24 @@ async function buildPanel(name, env, page = 0) {
       rows.push([button(`🗑 ${say("confirmClear")}`, `s:${name}:1`)]);
     } else if (name === "types") {
       text = say("typesTitle");
-      const items = BLOCK_TYPES.map((type) => button(`${settings.types.includes(type) ? "✅" : "⬜"} ${say(`type_${type}`)}`,
-        `s:type_${type}:${settings.types.includes(type) ? 0 : 1}`));
+      const items = BLOCK_TYPES.map((type) => toggle(`type_${type}`, settings.types.includes(type), `type_${type}`));
       rows.push(items.slice(0, 2), items.slice(2));
     } else if (name === "ai") {
       text = `${say("filterAi")}${say("fieldSeparator")}${aiStatusText(settings, env, language)}\n\n`
         + say("aiControls").replace("{model}", AI_MODEL);
-      rows.push([button(withValue("🤖", "filterAi", say(settings.ai ? "filterOn" : "filterOff")), `s:ai:${settings.ai ? 0 : 1}`)],
+      rows.push([toggle("filterAi", settings.ai, "ai")],
         AI_THRESHOLD_CHOICES.map((value) => button(`${value === settings.aiThreshold ? "✅ " : ""}${value}%`, `s:threshold:${value}`)));
     } else if (name === "custom") {
-      text = `${say("menu_custom")}\n\n${say("customFooter")}\n\n${say("quizTitle")}${say("fieldSeparator")}${say("quizControls")}`;
+      text = `${say("menu_custom")}\n\n${say("customFooter")}`;
       const isCustom = (key) => say(settings.texts[key] || env[USER_TEXTS[key][1]] ? "customized" : "byDefault");
       const textButton = (icon, key) => button(withValue(icon, `txt_${key}`, isCustom(key)), `m:txt_${key}`);
-      rows.push([textButton("👋", "welcome"), textButton("🚫", "blockedNotice")],
-        [textButton("⏱", "rateLimit"), textButton("📎", "unsupportedMessage")],
-        [button(withValue("🧮", "quizTitle", say(settings.quiz ? "filterOn" : "filterOff")), `s:quiz:${settings.quiz ? 0 : 1}`),
-          button(withValue("⏳", "intervalTitle", say("seconds").replace("{count}", messageInterval(settings, env))), "m:interval")]);
+      const replyButton = (key) => {
+        const { icon, title, value, on } = BLOCK_REPLIES[key];
+        return button(withValue(icon, title, say(!settings[value] ? "notSet" : settings[on] ? "filterOn" : "filterOff")), `m:${key}`);
+      };
+      rows.push([textButton("👋", "welcome"), textButton("⏱", "rateLimit")],
+        [textButton("📎", "unsupportedMessage"), textButton("🚫", "blockedNotice")],
+        [replyButton("reply"), replyButton("manual_reply")]);
     } else if (name.startsWith("txt_")) {
       const key = name.slice(4);
       text = `${say(name)}${say("fieldSeparator")}\n${await userText(env, key)}\n\n`
@@ -1278,13 +1279,11 @@ async function buildPanel(name, env, page = 0) {
       const current = messageInterval(settings, env);
       text = `${say("intervalTitle")}${say("fieldSeparator")}${say("seconds").replace("{count}", current)}\n\n${say("intervalControls")}`;
       rows.push(INTERVAL_CHOICES.map((value) => button(`${value === current ? "✅ " : ""}${value}`, `s:interval:${value}`)));
-    } else if (name === "reply") {
-      text = blockReplyText(settings, language);
-      rows.push([button(`✏️ ${say("editReply")}`, "i:reply"), button(`✏️ ${say("editManualReply")}`, "i:manual_reply")]);
-      const toggle = (key, on, data) => button(withValue(on ? "🔔" : "🔕", key, say(on ? "filterOn" : "filterOff")), `s:${data}:${on ? 0 : 1}`);
-      const switches = [settings.reply && toggle("replySwitch", settings.replyOn, "reply"),
-        settings.manualReply && toggle("manualReplySwitch", settings.manualReplyOn, "manual_reply")].filter(Boolean);
-      if (switches.length) rows.push(switches);
+    } else if (Object.hasOwn(BLOCK_REPLIES, name)) {
+      const { title, value, on, texts: [current, paused, empty] } = BLOCK_REPLIES[name];
+      text = `${settings[value] ? `${say(settings[on] ? current : paused)}\n${settings[value]}` : say(empty)}\n\n${say("blockReplyControls")}`;
+      if (settings[value]) rows.push([toggle(title, settings[on], name)]);
+      rows.push([button(`✏️ ${say("edit")}`, `i:${name}`)]);
     }
   }
   if (PANEL_BACK[name]) rows.push([button(`↩️ ${say("back")}`, `m:${PANEL_BACK[name]}`)]);
@@ -1365,11 +1364,11 @@ async function runSettingButton(action, value, env) {
   }
   if (Object.hasOwn(REPLY_COLUMNS, action)) {
     await saveSetting(env, `${REPLY_COLUMNS[action]}_on`, on ? 1 : 0, order);
-    return "reply";
+    return action;
   }
   if (action === "quiz") {
     await saveSetting(env, "quiz_enabled", on ? 1 : 0, order);
-    return "custom";
+    return "filters";
   }
   if (action === "interval") {
     if (INTERVAL_CHOICES.includes(Number(value))) await saveSetting(env, "message_interval", Number(value), order);

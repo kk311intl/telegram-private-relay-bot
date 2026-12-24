@@ -1765,7 +1765,7 @@ test("三語管理選單只留 /start 入口，所有設定面板都能從按鈕
       }
       if (data !== "m:main") assert.ok(panel.reply_markup.inline_keyboard.at(-1)[0].text.startsWith("↩️ "), data);
     }
-    assert.deepEqual([...seen].sort(), ["ai", "blocked", "custom", "filters", "help", "interval", "keywords", "keywords_clear", "learned", "learned_clear", "main", "patterns_clear",
+    assert.deepEqual([...seen].sort(), ["ai", "blocked", "custom", "filters", "help", "interval", "keywords", "keywords_clear", "learned", "learned_clear", "main", "manual_reply", "patterns_clear",
       "regex", "reply", "status", "txt_blockedNotice", "txt_rateLimit", "txt_unsupportedMessage", "txt_welcome", "types"].map((name) => `m:${name}`));
   });
 });
@@ -2179,10 +2179,10 @@ test("AI 判定達門檻才封鎖；低於門檻、失敗、關閉、回覆過�
     });
   }
   await withDatabaseMock(async (db) => {
-    const { env, runs } = aiEnv(db, '{"is_spam": true, "confidence": 0.9}'), calls = [];
+    const { env, runs } = aiEnv(db, '{"is_spam": true, "confidence": 0.8}'), calls = [];
     globalThis.fetch = recordCalls(calls);
-    await nextTick(); await processUpdate({ callback_query: adminTap("s:threshold:95") }, env);
-    assert.ok(lastText(calls).includes(t("zh", "aiOn").replace("{threshold}", 95)));
+    await nextTick(); await processUpdate({ callback_query: adminTap("s:threshold:90") }, env);
+    assert.ok(lastText(calls).includes(t("zh", "aiOn").replace("{threshold}", 90)));
     await processUpdate({ message: userMessage(20, { text: "你好" }) }, env);
     assert.notEqual(await isBlocked(db), 1);
     await nextTick(); await processUpdate({ callback_query: adminTap("s:ai:0") }, env);
@@ -2304,7 +2304,6 @@ test("已有話題的使用者之後被自動封鎖時刪除話題；手動封�
   db.database.exec("INSERT INTO users(user_id,first_name,username,topic_id,topic_card_message_id,created_at,updated_at) VALUES ('3','手動','manual_user',90,0,1,1)");
   await processUpdate({ message: adminInput(30, "manual_reply", "滾") }, env);
   assert.ok(lastText(calls).includes(`${t("zh", "manualReplyCurrent")}\n滾`));
-  assert.ok(lastText(calls).includes(t("zh", "blockReplyEmpty")));
   calls.length = 0;
   await processUpdate({ callback_query: groupTap("u:block:3") }, env);
   assert.equal(calls.pop().method, "answerCallbackQuery");
@@ -2395,7 +2394,7 @@ test("/start 依位置顯示：私訊與 General 是管理選單，話題內是�
     assert.equal(menu.chat_id, chat);
     assert.equal(menu.message_thread_id, undefined);
     assert.equal(menu.text, t("zh", "adminReadyTopic"));
-    assert.deepEqual(buttonData(menu), ["m:filters", "m:blocked", "m:custom", "m:status", "m:help"]);
+    assert.deepEqual(buttonData(menu), ["m:filters", "m:custom", "m:blocked", "m:status", "m:help"]);
   }
   await processUpdate({ message: adminTopicMessage(12, "/start", 72) }, env);
   assert.equal(calls.at(-1).payload.message_thread_id, 72);
@@ -2453,13 +2452,13 @@ test("設定按鈕寫入目標狀態，重複點擊結果相同，可再切換�
   globalThis.fetch = recordCalls(calls);
   const setting = () => db.prepare("SELECT block_notice, ai_filter, ai_threshold, blocked_types FROM bot_settings").first();
   for (let tap = 0; tap < 2; tap += 1) { await nextTick(); await processUpdate({ callback_query: groupTap("s:notice:0") }, env); }
-  await nextTick(); await processUpdate({ callback_query: groupTap("s:threshold:85") }, env);
+  await nextTick(); await processUpdate({ callback_query: groupTap("s:threshold:80") }, env);
   assert.ok(calls.filter((call) => call.method === "editMessageText").at(-1).payload
-    .reply_markup.inline_keyboard.flat().some((item) => item.text === "✅ 85%"));
+    .reply_markup.inline_keyboard.flat().some((item) => item.text === "✅ 80%"));
   await nextTick(); await processUpdate({ callback_query: groupTap("s:type_contact:0") }, env);
   await nextTick(); await processUpdate({ callback_query: groupTap("s:threshold:12") }, env);
   let row = await setting();
-  assert.deepEqual([row.block_notice, row.ai_threshold, JSON.parse(row.blocked_types)], [0, 85, ["poll", "checklist", "buttons"]]);
+  assert.deepEqual([row.block_notice, row.ai_threshold, JSON.parse(row.blocked_types)], [0, 80, ["poll", "checklist", "buttons"]]);
   await nextTick(); await processUpdate({ callback_query: groupTap("s:notice:1") }, env);
   assert.equal((await setting()).block_notice, 1);
 }));
@@ -2745,4 +2744,41 @@ test("答題驗證預設關閉，舊的 captcha_enabled 不會打開它；開啟
   calls.length = 0;
   await from(8, 60, { text: "直接聯絡" });
   assert.equal(relayed(), 1);
+}));
+
+test("AI 門檻升級：新安裝預設 70，舊值進位到新的選項", () => withDatabaseMock(async (db) => {
+  const read = async () => (await db.prepare("SELECT ai_threshold FROM bot_settings").first()).ai_threshold;
+  assert.equal(await read(), 70);
+  const { readFileSync } = await import("node:fs");
+  const sql = readFileSync(new URL("../migrations/0017_ai_threshold_steps.sql", import.meta.url), "utf8");
+  for (const [before, after] of [[50, 60], [60, 60], [65, 70], [75, 80], [80, 80], [85, 90], [95, 90], [99, 90]]) {
+    db.database.prepare("UPDATE bot_settings SET ai_threshold = ?").run(before);
+    db.database.exec(sql);
+    assert.equal(await read(), after, String(before));
+  }
+}));
+
+test("選單規則一致：✅／⬜ 的按鈕原地切換並留在同一頁，其他按鈕不會改設定", () => withDatabaseMock(async (db) => {
+  const env = { ...auditEnv(db), AI: { run: async () => ({ response: "" }) } }, calls = [];
+  globalThis.fetch = recordCalls(calls);
+  db.database.prepare("UPDATE bot_settings SET keyword_reply = '甲', manual_block_reply = '乙'").run();
+  const tap = async (data) => {
+    calls.length = 0;
+    await nextTick(); await processUpdate({ callback_query: adminTap(data) }, env);
+    return calls.find((call) => call.method === "editMessageText").payload;
+  };
+  const buttons = (panel) => panel.reply_markup.inline_keyboard.flat();
+  for (const name of ["filters", "learned", "ai", "types", "reply", "manual_reply"]) {
+    const switches = buttons(await tap(`m:${name}`)).filter((item) => /^(✅|⬜) (?!\d)/u.test(item.text));
+    assert.ok(switches.length, name);
+    for (const { text, callback_data } of switches) {
+      const target = callback_data.at(-1);
+      assert.equal(text.startsWith("⬜"), target === "1", text);
+      const next = buttons(await tap(callback_data)).find((item) => item.callback_data === `${callback_data.slice(0, -1)}${1 - target}`);
+      assert.equal(next?.text, `${target === "1" ? "✅" : "⬜"}${text.slice(1)}`, callback_data);
+    }
+  }
+  for (const name of ["main", "filters", "custom"]) for (const item of buttons(await tap(`m:${name}`))) {
+    assert.ok(/^(✅|⬜)/u.test(item.text) === item.callback_data.startsWith("s:"), item.text);
+  }
 }));
