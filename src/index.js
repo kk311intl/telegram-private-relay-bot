@@ -1080,9 +1080,12 @@ async function processAdminInput(message, env) {
   const notice = message.date - Number(askedAt) > INPUT_WINDOW_SECONDS ? t(env.BOT_LANGUAGE, "inputExpired")
     : !value ? t(env.BOT_LANGUAGE, "inputTextOnly")
       : await saveAdminInput(action, value, commandOrder(message, env), env);
-  await sendPanel(env, message, INPUT_PANELS[action], notice);
+  const replaced = await sendPanel(env, message, INPUT_PANELS[action], notice);
   await env.BOT_DB.prepare("UPDATE bot_settings SET input_prompts = '' WHERE id = 1 AND input_prompts = ?").bind(pending).run();
-  await telegram(env, "deleteMessage", { chat_id: message.chat.id, message_id: Number(promptId) }).catch(() => {});
+  // The prompt usually is the menu just replaced, unless it came from an older one.
+  if (replaced !== Number(promptId)) {
+    await telegram(env, "deleteMessage", { chat_id: message.chat.id, message_id: Number(promptId) }).catch(() => {});
+  }
   return true;
 }
 
@@ -1272,9 +1275,42 @@ async function buildPanel(name, env, page = 0) {
   return { text, parse_mode, link_preview_options: { is_disabled: true }, reply_markup: { inline_keyboard: rows } };
 }
 
+// Returns the id of the menu it replaced, if any.
 async function sendPanel(env, message, name, notice) {
   const panel = await buildPanel(name, env);
-  await telegram(env, "sendMessage", { ...replyTarget(message), ...panel, text: notice ? `⚠️ ${notice}\n\n${panel.text}` : panel.text });
+  const sent = await telegram(env, "sendMessage", { ...replyTarget(message), ...panel, text: notice ? `⚠️ ${notice}\n\n${panel.text}` : panel.text });
+  // Best effort: the new menu is already there, and a retry would send yet another one.
+  try {
+    const previous = await swapMenuMessage(env, `${message.chat.id}:${topicOf(message)}`, sent.message_id);
+    if (!previous || previous === sent.message_id) return undefined;
+    await removeMenu(env, { chat_id: message.chat.id, message_id: previous });
+    return previous;
+  } catch (error) {
+    console.log(JSON.stringify({ event: "menu_cleanup_failed", error: sanitizeError(error) }));
+    return undefined;
+  }
+}
+
+async function swapMenuMessage(env, place, messageId) {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const stored = (await env.BOT_DB.prepare("SELECT menu_messages FROM bot_settings WHERE id = 1").first()).menu_messages;
+    const menus = JSON.parse(stored);
+    const result = await env.BOT_DB.prepare("UPDATE bot_settings SET menu_messages = ? WHERE id = 1 AND menu_messages = ?")
+      .bind(JSON.stringify({ ...menus, [place]: messageId }), stored).run();
+    if (Number(result.meta?.changes || 0) === 1) return menus[place];
+  }
+  return undefined;
+}
+
+// Telegram refuses to delete messages older than 48 hours, but still lets the bot edit its own.
+async function removeMenu(env, place) {
+  try {
+    await telegram(env, "deleteMessage", place);
+  } catch (error) {
+    if (isRetryableError(error)) throw error;
+    if (/message to delete not found/i.test(String(error.message))) return;
+    await editIgnoringUnchanged(env, "editMessageText", { ...place, text: t(env.BOT_LANGUAGE, "menuReplaced") });
+  }
 }
 
 function userKeyboard(user, language, inTopic) {
@@ -2538,7 +2574,7 @@ async function readiness(env) {
           AND blocked_types IS NOT NULL AND blocked_types_message_id >= 0
           AND ai_filter IN (0, 1) AND ai_threshold BETWEEN 50 AND 99 AND ai_message_id >= 0
           AND ai_keywords IS NOT NULL AND ai_keywords_message_id >= 0 AND ai_learn IN (0, 1)
-          AND input_prompts IS NOT NULL
+          AND input_prompts IS NOT NULL AND json_valid(menu_messages)
           AND quiz_enabled IN (0, 1) AND custom_message_id >= 0 AND (message_interval IS NULL OR message_interval >= 0)
           AND keyword_reply_on IN (0, 1)) AS settings_ok
     `).first();

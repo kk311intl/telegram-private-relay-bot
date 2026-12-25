@@ -139,6 +139,7 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 - **開關類設定**：通知、訊息類型、AI 與門檻直接點按鈕切換。
 - **開關**：按鈕直接顯示「開啟」或「關閉」，點一下就切換；過濾設定的「AI 判斷」則點開後再切換。
 - **需要打字的設定**：關鍵字、正則與回覆文字，點按鈕後選單會變成輸入提示，**直接傳送內容**即可（不必回覆），10 分鐘內有效。按「返回」、改點其他按鈕或傳送指令就會取消。
+- **舊選單**：重新開選單時，Bot 會刪掉同一處的上一則選單；超過 48 小時刪不掉的，改成一行提示。通知、轉送的訊息與使用者資料卡不會刪。
 
 按鈕與輸入只接受管理者操作。
 
@@ -197,7 +198,7 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 
 規則與類型檢查都在記憶體內進行，不增加 D1 用量。
 
-升級前套用 `0008_keyword_blocklist.sql`、`0009_block_notice.sql`、`0010_group_fallback.sql`、`0011_keyword_exemption.sql`、`0012_spam_filters.sql`、`0013_ai_keywords.sql`、`0014_input_prompts.sql`、`0015_block_reply_switch.sql`、`0016_custom_settings.sql`、`0017_ai_threshold_steps.sql` 與 `0018_blocked_messages.sql`；`0018` 新增自動封鎖原文的留存；`0017` 把先前的 AI 門檻進位到新的選項（例如 65% 變成 70%）；`0016` 新增傳訊間隔與答題驗證的設定，答題驗證預設關閉，不受舊設定影響；`0015` 新增封鎖回覆的開關，既有內容維持開啟；`0014` 記錄正在等待輸入的設定；`0013` 新增 AI 黑名單並預設開啟 AI 加詞；`0012` 預設開啟四種訊息類型的封鎖與 AI 判斷；`0011` 會把已被管理者回覆過的既有使用者設為免比對。v1.3 的舊算術驗證已移除，舊的 `CAPTCHA_ENABLED` 變數會被忽略；舊資料欄位保留不刪。升級時仍在答題的使用者之後直接轉送，暫存的第一則訊息不再補送。
+升級前套用 `0008_keyword_blocklist.sql`、`0009_block_notice.sql`、`0010_group_fallback.sql`、`0011_keyword_exemption.sql`、`0012_spam_filters.sql`、`0013_ai_keywords.sql`、`0014_input_prompts.sql`、`0015_block_reply_switch.sql`、`0016_custom_settings.sql`、`0017_ai_threshold_steps.sql`、`0018_blocked_messages.sql` 與 `0019_menu_messages.sql`；`0019` 記錄最後一則管理選單；`0018` 新增自動封鎖原文的留存；`0017` 把先前的 AI 門檻進位到新的選項（例如 65% 變成 70%）；`0016` 新增傳訊間隔與答題驗證的設定，答題驗證預設關閉，不受舊設定影響；`0015` 新增封鎖回覆的開關，既有內容維持開啟；`0014` 記錄正在等待輸入的設定；`0013` 新增 AI 黑名單並預設開啟 AI 加詞；`0012` 預設開啟四種訊息類型的封鎖與 AI 判斷；`0011` 會把已被管理者回覆過的既有使用者設為免比對。v1.3 的舊算術驗證已移除，舊的 `CAPTCHA_ENABLED` 變數會被忽略；舊資料欄位保留不刪。升級時仍在答題的使用者之後直接轉送，暫存的第一則訊息不再補送。
 
 ### 資料與限制
 
@@ -367,6 +368,7 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 - **切り替え式の設定**：通知、メッセージの種類、AI としきい値はボタンで切り替えます。
 - **スイッチ**：ボタンに「有効」「無効」を表示し、押すとその場で切り替わります。フィルター設定の「AI 判定」は開いた画面で切り替えます。
 - **入力が必要な設定**：キーワード、正規表現、返信文は、ボタンを押すとメニューが入力案内に変わるので、**そのまま内容を送信**します（返信は不要）。10分以内に送信してください。「戻る」、別のボタン、コマンドで取り消せます。
+- **古いメニュー**：メニューを開き直すと、同じ場所の前のメニューを削除します。48時間を過ぎて削除できない場合は、1行の案内に置き換えます。通知、転送したメッセージ、ユーザー情報カードは削除しません。
 
 ボタンと入力を使えるのは管理者だけです。
 
@@ -425,7 +427,7 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 
 ルールと種類の照合はメモリ内で行い、D1 の使用量は増えません。
 
-更新前に `0008_keyword_blocklist.sql`、`0009_block_notice.sql`、`0010_group_fallback.sql`、`0011_keyword_exemption.sql`、`0012_spam_filters.sql`、`0013_ai_keywords.sql`、`0014_input_prompts.sql`、`0015_block_reply_switch.sql`、`0016_custom_settings.sql`、`0017_ai_threshold_steps.sql`、`0018_blocked_messages.sql` を適用してください。`0018` は自動ブロックのきっかけになったメッセージの保存を追加します。`0017` は以前の AI しきい値を新しい選択肢に切り上げます（65% は 70% になります）。`0016` は送信間隔と質問による確認の設定を追加します。質問による確認は以前の設定に関係なくオフです。`0015` はブロック時の返信のオン・オフを追加し、既存の内容はオンのままです。`0014` は入力待ちの設定を記録します。`0013` は AI ブロックリストを追加し、AI による追加を既定でオンにします。`0012` は4種類のメッセージの即ブロックと AI 判定を既定で有効にします。`0011` は管理者がすでに返信したユーザーを照合対象から外します。従来の計算確認は削除し、古い `CAPTCHA_ENABLED` 変数は無視されます。古いデータ列は残します。更新時に回答待ちだったユーザーはその後そのまま転送され、一時保存された最初のメッセージは自動転送されません。
+更新前に `0008_keyword_blocklist.sql`、`0009_block_notice.sql`、`0010_group_fallback.sql`、`0011_keyword_exemption.sql`、`0012_spam_filters.sql`、`0013_ai_keywords.sql`、`0014_input_prompts.sql`、`0015_block_reply_switch.sql`、`0016_custom_settings.sql`、`0017_ai_threshold_steps.sql`、`0018_blocked_messages.sql`、`0019_menu_messages.sql` を適用してください。`0019` は最新の管理メニューを記録します。`0018` は自動ブロックのきっかけになったメッセージの保存を追加します。`0017` は以前の AI しきい値を新しい選択肢に切り上げます（65% は 70% になります）。`0016` は送信間隔と質問による確認の設定を追加します。質問による確認は以前の設定に関係なくオフです。`0015` はブロック時の返信のオン・オフを追加し、既存の内容はオンのままです。`0014` は入力待ちの設定を記録します。`0013` は AI ブロックリストを追加し、AI による追加を既定でオンにします。`0012` は4種類のメッセージの即ブロックと AI 判定を既定で有効にします。`0011` は管理者がすでに返信したユーザーを照合対象から外します。従来の計算確認は削除し、古い `CAPTCHA_ENABLED` 変数は無視されます。古いデータ列は残します。更新時に回答待ちだったユーザーはその後そのまま転送され、一時保存された最初のメッセージは自動転送されません。
 
 ### データと制限
 
@@ -595,6 +597,7 @@ Apart from `/unblock USER_ID`, everything is done with the buttons from `/start`
 - **Switches**: notices, message types, the AI check, and its threshold change with a tap.
 - **Switches**: buttons show "on" or "off" and switch when tapped; AI check under Filter settings opens a page with its switch.
 - **Settings you type**: for keywords, regex rules, and reply texts, the menu turns into a prompt after you tap the button; **just send the value** within 10 minutes, no reply needed. Back, any other button, or a command cancels it.
+- **Old menus**: opening the menu again deletes the previous one in the same place. One older than 48 hours cannot be deleted and turns into a one-line note instead. Notices, relayed messages, and user cards are never deleted.
 
 Only the admin can use the buttons and prompts.
 
@@ -653,7 +656,7 @@ Any block, automatic or manual, deletes the user's topic; a manual block is conf
 
 Rule and type checks run in memory and add no D1 usage.
 
-Apply `0008_keyword_blocklist.sql`, `0009_block_notice.sql`, `0010_group_fallback.sql`, `0011_keyword_exemption.sql`, `0012_spam_filters.sql`, `0013_ai_keywords.sql`, `0014_input_prompts.sql`, `0015_block_reply_switch.sql`, `0016_custom_settings.sql`, `0017_ai_threshold_steps.sql`, and `0018_blocked_messages.sql` before upgrading. `0018` starts keeping the message behind each automatic block. `0017` moves an earlier AI threshold up to the next new choice (65% becomes 70%). `0016` adds the message interval and question check settings; the question check is off whatever the old settings were. `0015` adds the on/off switch for the block reply, leaving existing replies on. `0014` records which setting is waiting for input. `0013` adds the AI blocklist, with AI additions on by default. `0012` turns on blocking of the four message types and the AI check by default. `0011` exempts existing users the admin has already replied to. The arithmetic check was removed, and an old `CAPTCHA_ENABLED` variable is ignored. Old data columns are kept. Users still answering a question when you upgrade are relayed directly afterwards; their staged first message is not replayed.
+Apply `0008_keyword_blocklist.sql`, `0009_block_notice.sql`, `0010_group_fallback.sql`, `0011_keyword_exemption.sql`, `0012_spam_filters.sql`, `0013_ai_keywords.sql`, `0014_input_prompts.sql`, `0015_block_reply_switch.sql`, `0016_custom_settings.sql`, `0017_ai_threshold_steps.sql`, `0018_blocked_messages.sql`, and `0019_menu_messages.sql` before upgrading. `0019` records the latest admin menu. `0018` starts keeping the message behind each automatic block. `0017` moves an earlier AI threshold up to the next new choice (65% becomes 70%). `0016` adds the message interval and question check settings; the question check is off whatever the old settings were. `0015` adds the on/off switch for the block reply, leaving existing replies on. `0014` records which setting is waiting for input. `0013` adds the AI blocklist, with AI additions on by default. `0012` turns on blocking of the four message types and the AI check by default. `0011` exempts existing users the admin has already replied to. The arithmetic check was removed, and an old `CAPTCHA_ENABLED` variable is ignored. Old data columns are kept. Users still answering a question when you upgrade are relayed directly afterwards; their staged first message is not replayed.
 
 ### Data and limits
 
