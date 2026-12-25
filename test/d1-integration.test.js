@@ -756,6 +756,8 @@ test("ready 拒絕缺少新 migration 的 D1，套用後恢復", async () => {
     db.database.exec(readFileSync(new URL("../migrations/0018_blocked_messages.sql", import.meta.url), "utf8"));
     assert.equal((await worker.fetch(request(), auditEnv(db))).status, 503);
     db.database.exec(readFileSync(new URL("../migrations/0019_menu_messages.sql", import.meta.url), "utf8"));
+    assert.equal((await worker.fetch(request(), auditEnv(db))).status, 503);
+    db.database.exec(readFileSync(new URL("../migrations/0020_message_deletions.sql", import.meta.url), "utf8"));
     assert.equal((await worker.fetch(request(), auditEnv(db))).status, 200);
   } finally { db.close(); }
 });
@@ -1553,7 +1555,7 @@ test("處理狀態排除自身，從既有索引取得最近轉送及簡短失�
   }
 });
 
-test("無異常時處理狀態只做兩次唯讀查詢和一次取消等待輸入，無轉送記錄時不誤報時間", () => withDatabaseMock(async (db) => {
+test("無異常時處理狀態只做兩次唯讀查詢、一次取消等待輸入和一次選單計時，無轉送記錄時不誤報時間", () => withDatabaseMock(async (db) => {
   const sql = [], prepare = db.prepare.bind(db);
   db.prepare = (query) => { sql.push(query); return prepare(query); };
   let text;
@@ -1562,7 +1564,7 @@ test("無異常時處理狀態只做兩次唯讀查詢和一次取消等待輸�
     text = JSON.parse(init.body).text || text; return telegramResponse(true);
   };
   await processUpdate({ callback_query: adminTap("m:status") }, auditEnv(db));
-  assert.equal(sql.length, 3);
+  assert.equal(sql.length, 4);
   assert.equal(sql.filter((query) => /^\s*SELECT/.test(query)).length, 2);
   assert.ok(text.includes(t("zh", "statusNoRelay")));
   assert.ok(text.includes(`${t("zh", "statusLastError")}：${t("zh", "statusNoError")}`));
@@ -2403,57 +2405,101 @@ test("自動封鎖時留存觸發的原文，不在 Bot 顯示；重送不重複
   assert.equal(await isBlocked(db, "4"), 1);
 }));
 
-test("開新選單後才刪上一個；私訊與 General 分開；刪不掉的改成一行提示；通知與資訊卡不刪", () => withDatabaseMock(async (db) => {
+test("選單與叫出選單的指令滿 10 分鐘後刪除，不立即回收；操作選單重新計時；其他訊息不刪", () => withDatabaseMock(async (db) => {
   const env = auditEnv(db);
-  let calls = [], next = 1000, failure = {};
+  let calls = [], next = 1000, fail = () => null;
   globalThis.fetch = async (url, init) => {
     const method = String(url).split("/").pop(), payload = JSON.parse(init.body);
     calls.push({ method, payload });
-    if (failure[method]) return telegramResponse(null, ...failure[method]);
-    return telegramResponse({ message_id: method === "sendMessage" ? ++next : payload.message_id || 1 });
+    const failure = fail(method, payload);
+    return failure ? telegramResponse(null, ...failure) : telegramResponse(method === "createForumTopic" ? { message_thread_id: 91 }
+      : { message_id: method === "sendMessage" ? ++next : payload.message_id || 1 });
   };
-  const run = async (update) => {
+  const rows = () => db.database.prepare("SELECT chat_id, message_id FROM message_deletions ORDER BY chat_id, message_id").all()
+    .map((row) => [row.chat_id, row.message_id]);
+  const age = (seconds) => db.database.prepare("UPDATE message_deletions SET delete_at = delete_at - ?").run(seconds);
+  const tick = async (event = { cron: "* * * * *", scheduledTime: Date.parse("2026-12-26T05:00:00Z") }) => {
     calls = [];
-    await processUpdate(update, env);
-    return calls.filter((call) => ["sendMessage", "deleteMessage", "editMessageText"].includes(call.method))
-      .map((call) => [call.method, call.payload.message_id]);
+    const work = [];
+    await worker.scheduled(event, env, { waitUntil(promise) { work.push(promise); } });
+    await Promise.all(work);
+    return calls.map((call) => [call.method, call.payload.chat_id, call.payload.message_ids]);
   };
   const at = (id, chat) => ({ message: { message_id: id, chat } });
   const me = { id: 1, type: "private" };
-  const sent = ["sendMessage", undefined];
 
-  assert.deepEqual(await run({ message: adminMessage(10, "/start") }), [sent]); // 1001
-  assert.deepEqual(await run({ message: groupMessage(11, "/start") }), [sent]); // 1002, kept apart
-  assert.deepEqual(await run({ message: adminMessage(12, "/start") }), [sent, ["deleteMessage", 1001]]); // 1003
-  assert.equal(calls.find((call) => call.method === "deleteMessage").payload.chat_id, 1);
-  // Tapping edits in place, and the prompt made from the menu is removed once.
-  assert.deepEqual(await run({ callback_query: adminTap("m:reply", at(1003, me)) }), [["editMessageText", 1003]]);
-  assert.deepEqual(await run({ message: adminInput(13, "reply", "走好", { prompt: 1003 }) }), [sent, ["deleteMessage", 1003]]); // 1004
-  // A prompt made from an older menu goes together with the latest menu.
-  assert.deepEqual(await run({ message: adminInput(14, "reply", "再見", { prompt: 900, date: Math.floor(Date.now() / 1000) }) }),
-    [sent, ["deleteMessage", 1004], ["deleteMessage", 900]]); // 1005
-  // A prompt left unanswered goes with the next menu.
-  await run({ callback_query: adminTap("i:reply", at(1005, me)) });
-  assert.deepEqual(await run({ message: adminMessage(15, "/unblock") }), [sent, ["deleteMessage", 1005]]); // 1006
-  // Other bot messages are not menus.
-  assert.deepEqual(await run({ message: adminMessage(16, "/unblock 99") }), [sent]); // 1007
-  // Nothing is deleted when the new menu could not be sent.
-  failure = { sendMessage: [400] };
+  await processUpdate({ message: adminMessage(10, "/start") }, env); // 1001
+  await processUpdate({ message: groupMessage(11, "/start") }, env); // 1002
+  await processUpdate({ message: adminMessage(12, "/unblock") }, env); // 1003
+  assert.equal(calls.some((call) => call.method.startsWith("deleteMessage")), false);
+  assert.deepEqual(rows(), [["-1001", 11], ["-1001", 1002], ["1", 10], ["1", 12], ["1", 1001], ["1", 1003]]);
+
+  // Command results, user cards, relayed messages, replies and notices are never scheduled.
+  db.database.exec("INSERT INTO users(user_id,first_name,topic_id,topic_card_message_id,created_at,updated_at) VALUES ('3','甲',90,0,1,1)");
+  const before = rows();
+  await processUpdate({ message: adminMessage(13, "/unblock 99") }, env);
+  await processUpdate({ message: groupMessage(14, "/start", { message_thread_id: 90, is_topic_message: true }) }, env);
+  await processUpdate({ message: groupMessage(15, "回覆", { message_thread_id: 90, is_topic_message: true }) }, env);
+  await processUpdate({ message: userMessage(16, { text: "/start" }) }, env);
+  await processUpdate({ message: userMessage(17, { text: "你好" }) }, env);
+  await processUpdate({ callback_query: groupTap("u:ask:3") }, env);
+  await processUpdate({ callback_query: groupTap("u:block:3") }, env);
+  assert.deepEqual(rows(), before);
+
+  assert.deepEqual(await tick(), []);
+  age(590);
+  await processUpdate({ callback_query: adminTap("m:filters", at(1001, me)) }, env);
+  age(20);
+  assert.deepEqual((await tick()).sort(), [["deleteMessages", "-1001", [11, 1002]], ["deleteMessages", "1", [10, 12, 1003]]]);
+  assert.deepEqual(rows(), [["1", 1001]]);
+  assert.deepEqual(await tick(), []);
+
+  // The answered prompt goes at once, the value the admin typed stays, and the new menu is scheduled.
   calls = [];
-  await assert.rejects(processUpdate({ message: adminMessage(17, "/start") }, env));
-  assert.equal(calls.some((call) => call.method === "deleteMessage"), false);
+  await processUpdate({ message: adminInput(20, "reply", "走好", { prompt: 1001 }) }, env);
+  assert.deepEqual(calls.filter((call) => call.method === "deleteMessage").map((call) => call.payload.message_id), [1001]);
+  assert.equal(rows().some(([, id]) => id === 20), false);
+  assert.ok(rows().some(([chat, id]) => chat === "1" && id === next));
 
-  failure = { deleteMessage: [400, "Bad Request: message can't be deleted for everyone"] };
-  assert.deepEqual(await run({ message: adminMessage(18, "/start") }), [sent, ["deleteMessage", 1006], ["editMessageText", 1006]]); // 1008
-  const edit = calls.find((call) => call.method === "editMessageText").payload;
-  assert.deepEqual([edit.text, edit.reply_markup], [t("zh", "menuReplaced"), undefined]);
-  failure = { deleteMessage: [400, "Bad Request: message to delete not found"] };
-  assert.deepEqual(await run({ message: adminMessage(19, "/start") }), [sent, ["deleteMessage", 1008]]); // 1009
-  failure = { deleteMessage: [500] };
-  assert.deepEqual(await run({ message: adminMessage(20, "/start") }), [sent, ["deleteMessage", 1009]]); // 1010
-  failure = {};
-  assert.deepEqual(await run({ message: groupMessage(21, "/start") }), [sent, ["deleteMessage", 1002]]);
+  // Temporary failures are retried; a message Telegram refuses does not keep the others.
+  age(601);
+  fail = () => [500];
+  const waiting = rows();
+  assert.ok(waiting.length > 1);
+  assert.equal((await tick()).length, 1);
+  assert.deepEqual(rows(), waiting);
+  fail = (method, payload) => payload.message_ids?.includes(1001) ? [400, "Bad Request: message can't be deleted"] : null;
+  assert.equal((await tick()).length, 1 + waiting.length);
+  assert.deepEqual(rows(), []);
+  fail = () => null;
+
+  // A failed record does not affect the menu.
+  db.database.exec("ALTER TABLE message_deletions RENAME TO away");
+  calls = [];
+  await processUpdate({ message: adminMessage(30, "/start") }, env);
+  assert.ok(calls.some((call) => call.method === "sendMessage"));
+  db.database.exec("ALTER TABLE away RENAME TO message_deletions");
+
+  // The daily cleanup runs once a day on the every-minute schedule, and on each run of any other schedule.
+  const cleaned = async (event) => {
+    db.database.exec("DELETE FROM blocked_messages; INSERT INTO blocked_messages(user_id, reason, message, created_at) VALUES ('9', '{}', '{}', 1)");
+    await tick(event);
+    return db.database.prepare("SELECT COUNT(*) AS n FROM blocked_messages").get().n === 0;
+  };
+  const minute = (time) => ({ cron: "* * * * *", scheduledTime: Date.parse(`2026-12-26T${time}Z`) });
+  assert.deepEqual([await cleaned(minute("03:16:59")), await cleaned(minute("03:17:00")), await cleaned(minute("03:18:00")),
+    await cleaned({ cron: "17 3 * * *", scheduledTime: Date.parse("2026-12-26T03:17:00Z") })], [false, true, false, true]);
 }));
+
+test("migration 0020 接手 0019 記錄的選單", () => {
+  const db = new TestD1(19);
+  try {
+    db.database.exec(`UPDATE bot_settings SET menu_messages = '{"-1001:0":335,"1:0":40}'`);
+    db.database.exec(readFileSync(new URL("../migrations/0020_message_deletions.sql", import.meta.url), "utf8"));
+    assert.deepEqual(db.database.prepare("SELECT chat_id, message_id FROM message_deletions ORDER BY chat_id").all()
+      .map((row) => [row.chat_id, row.message_id]), [["-1001", 335], ["1", 40]]);
+  } finally { db.close(); }
+});
 
 test("已封鎖者殘留的話題可再按封鎖刪除，且不回覆對方", () => withDatabaseMock(async (db) => {
   const env = auditEnv(db), calls = [];

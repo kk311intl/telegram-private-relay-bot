@@ -59,6 +59,9 @@ const USER_TEXTS = {
 const USER_LANGUAGES = { zh: "中文", en: "English", ja: "日本語" };
 let botIdentity;
 let languageWebhookToken;
+const MENU_LIFETIME_SECONDS = 600;
+const DELETION_BATCH = 20;
+const DAILY_CLEANUP_UTC = "03:17";
 // One settings read per warm Worker per minute, not per relayed message.
 const settingsCache = new WeakMap();
 
@@ -159,8 +162,12 @@ export default {
     }
   },
 
-  async scheduled(_event, env, ctx) {
-    ctx.waitUntil(cleanDatabase(env.BOT_DB));
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(deleteExpiredMessages(env));
+    // One trigger does both jobs, because Cloudflare limits triggers per account. Any other schedule cleans on each run.
+    if (event.cron !== "* * * * *" || new Date(event.scheduledTime).toISOString().slice(11, 16) === DAILY_CLEANUP_UTC) {
+      ctx.waitUntil(cleanDatabase(env.BOT_DB));
+    }
   }
 };
 
@@ -1080,12 +1087,9 @@ async function processAdminInput(message, env) {
   const notice = message.date - Number(askedAt) > INPUT_WINDOW_SECONDS ? t(env.BOT_LANGUAGE, "inputExpired")
     : !value ? t(env.BOT_LANGUAGE, "inputTextOnly")
       : await saveAdminInput(action, value, commandOrder(message, env), env);
-  const replaced = await sendPanel(env, message, INPUT_PANELS[action], notice);
+  await sendPanel(env, message, INPUT_PANELS[action], notice);
   await env.BOT_DB.prepare("UPDATE bot_settings SET input_prompts = '' WHERE id = 1 AND input_prompts = ?").bind(pending).run();
-  // The prompt usually is the menu just replaced, unless it came from an older one.
-  if (replaced !== Number(promptId)) {
-    await telegram(env, "deleteMessage", { chat_id: message.chat.id, message_id: Number(promptId) }).catch(() => {});
-  }
+  await telegram(env, "deleteMessage", { chat_id: message.chat.id, message_id: Number(promptId) }).catch(() => {});
   return true;
 }
 
@@ -1275,41 +1279,57 @@ async function buildPanel(name, env, page = 0) {
   return { text, parse_mode, link_preview_options: { is_disabled: true }, reply_markup: { inline_keyboard: rows } };
 }
 
-// Returns the id of the menu it replaced, if any.
 async function sendPanel(env, message, name, notice) {
   const panel = await buildPanel(name, env);
   const sent = await telegram(env, "sendMessage", { ...replyTarget(message), ...panel, text: notice ? `⚠️ ${notice}\n\n${panel.text}` : panel.text });
-  // Best effort: the new menu is already there, and a retry would send yet another one.
+  await scheduleDeletion(env, message.chat.id, [sent.message_id, ...(parseCommand(message.text) ? [message.message_id] : [])]);
+}
+
+// Only for menus and the admin's commands that opened them: relayed messages, notices and user cards stay.
+// Best effort: the menu is already there, and a retry would send another one.
+async function scheduleDeletion(env, chatId, messageIds) {
   try {
-    const previous = await swapMenuMessage(env, `${message.chat.id}:${topicOf(message)}`, sent.message_id);
-    if (!previous || previous === sent.message_id) return undefined;
-    await removeMenu(env, { chat_id: message.chat.id, message_id: previous });
-    return previous;
+    const deleteAt = Math.floor(Date.now() / 1000) + MENU_LIFETIME_SECONDS;
+    await env.BOT_DB.batch(messageIds.map((id) => env.BOT_DB.prepare(`
+      INSERT INTO message_deletions(chat_id, message_id, delete_at) VALUES (?, ?, ?)
+      ON CONFLICT(chat_id, message_id) DO UPDATE SET delete_at = excluded.delete_at
+    `).bind(String(chatId), id, deleteAt)));
   } catch (error) {
-    console.log(JSON.stringify({ event: "menu_cleanup_failed", error: sanitizeError(error) }));
-    return undefined;
+    console.log(JSON.stringify({ event: "menu_deletion_not_scheduled", error: sanitizeError(error) }));
   }
 }
 
-async function swapMenuMessage(env, place, messageId) {
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    const stored = (await env.BOT_DB.prepare("SELECT menu_messages FROM bot_settings WHERE id = 1").first()).menu_messages;
-    const menus = JSON.parse(stored);
-    const result = await env.BOT_DB.prepare("UPDATE bot_settings SET menu_messages = ? WHERE id = 1 AND menu_messages = ?")
-      .bind(JSON.stringify({ ...menus, [place]: messageId }), stored).run();
-    if (Number(result.meta?.changes || 0) === 1) return menus[place];
+// Runs every minute. Temporary failures stay for the next run; what Telegram refuses is given up.
+async function deleteExpiredMessages(env) {
+  const now = Math.floor(Date.now() / 1000);
+  const { results } = await env.BOT_DB.prepare(`
+    SELECT chat_id, message_id FROM message_deletions WHERE delete_at <= ? ORDER BY delete_at LIMIT ?
+  `).bind(now, DELETION_BATCH).all();
+  const chats = new Map();
+  for (const row of results) chats.set(row.chat_id, [...(chats.get(row.chat_id) || []), row.message_id]);
+  for (const [chatId, ids] of chats) {
+    const settled = await deleteMessages(env, chatId, ids);
+    if (settled.length) {
+      await env.BOT_DB.batch(settled.map((id) => env.BOT_DB.prepare(
+        "DELETE FROM message_deletions WHERE chat_id = ? AND message_id = ? AND delete_at <= ?").bind(chatId, id, now)));
+    }
   }
-  return undefined;
 }
 
-// Telegram refuses to delete messages older than 48 hours, but still lets the bot edit its own.
-async function removeMenu(env, place) {
+// Returns the ids that need no further attempt.
+async function deleteMessages(env, chatId, ids) {
   try {
-    await telegram(env, "deleteMessage", place);
+    await telegram(env, "deleteMessages", { chat_id: chatId, message_ids: ids });
+    return ids;
   } catch (error) {
-    if (isRetryableError(error)) throw error;
-    if (/message to delete not found/i.test(String(error.message))) return;
-    await editIgnoringUnchanged(env, "editMessageText", { ...place, text: t(env.BOT_LANGUAGE, "menuReplaced") });
+    if (!isRetryableError(error) && ids.length > 1) {
+      // One message that cannot be deleted must not keep the others.
+      const settled = [];
+      for (const id of ids) settled.push(...await deleteMessages(env, chatId, [id]));
+      return settled;
+    }
+    console.log(JSON.stringify({ event: "menu_deletion_failed", count: ids.length, error: sanitizeError(error) }));
+    return isRetryableError(error) ? [] : ids;
   }
 }
 
@@ -1345,6 +1365,8 @@ async function processAdminCallback(query, env) {
     const [kind, action, value] = query.data.split(":");
     if (kind !== "i") await cancelInput(env);
     const place = { chat_id: query.message.chat.id, message_id: query.message.message_id };
+    // Only menus have these buttons. Using one restarts its time, so it does not vanish halfway.
+    if (["m", "s", "i"].includes(kind)) await scheduleDeletion(env, place.chat_id, [place.message_id]);
     const showPanel = async (name, number) => {
       // Buttons of an older menu may name a panel that is gone; those lead to the main menu.
       if (!Object.hasOwn(PANEL_BACK, name)) name = "main";
@@ -2541,6 +2563,7 @@ async function cleanDatabase(db) {
     `).bind(now - 7 * 86400),
     db.prepare("DELETE FROM message_map WHERE created_at < ?").bind(now - 30 * 86400),
     db.prepare("DELETE FROM blocked_messages WHERE created_at < ?").bind(now - 180 * 86400),
+    db.prepare("DELETE FROM message_deletions WHERE delete_at < ?").bind(now - 2 * 86400),
     db.prepare("DELETE FROM media_group_messages WHERE created_at < ?").bind(now - 2 * 86400),
     db.prepare("DELETE FROM media_groups WHERE created_at < ?").bind(now - 2 * 86400),
     db.prepare("DELETE FROM rate_admissions WHERE created_at < ?").bind(now - 2 * 86400),
@@ -2566,6 +2589,7 @@ async function readiness(env) {
         (SELECT lease_token FROM media_groups LIMIT 1) AS album_lease,
         (SELECT COUNT(*) FROM rate_admissions WHERE 0) AS admissions,
         (SELECT COUNT(message) FROM blocked_messages WHERE 0) AS blocked_messages,
+        (SELECT COUNT(delete_at) FROM message_deletions WHERE 0) AS message_deletions,
         (SELECT COUNT(*) FROM bot_settings WHERE id = 1 AND blocked_keywords IS NOT NULL
           AND keywords_message_id >= 0 AND block_notice IN (0, 1)
           AND block_notice_message_id >= 0 AND group_alert_at >= 0
@@ -2574,7 +2598,7 @@ async function readiness(env) {
           AND blocked_types IS NOT NULL AND blocked_types_message_id >= 0
           AND ai_filter IN (0, 1) AND ai_threshold BETWEEN 50 AND 99 AND ai_message_id >= 0
           AND ai_keywords IS NOT NULL AND ai_keywords_message_id >= 0 AND ai_learn IN (0, 1)
-          AND input_prompts IS NOT NULL AND json_valid(menu_messages)
+          AND input_prompts IS NOT NULL
           AND quiz_enabled IN (0, 1) AND custom_message_id >= 0 AND (message_interval IS NULL OR message_interval >= 0)
           AND keyword_reply_on IN (0, 1)) AS settings_ok
     `).first();

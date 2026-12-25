@@ -16,7 +16,7 @@ Version: v1.9.0 · License: [GPL-3.0-only](LICENSE)
 
 > 我沒有程式經驗。請閱讀 README，直接帶我部署這個 Telegram 私訊轉送 Bot。由你處理檔案、命令、本機設定與驗證；我只做登入、BotFather、授權及安全輸入。每次說明我需要做的一個操作，確認結果後繼續。
 >
-> 先檢查作業系統、Node.js 24 以上、pnpm、Windows 的 PowerShell 7，以及 Cloudflare／Telegram 準備狀態。只問缺少的選項：新建或沿用部署、管理端及預設語言 `zh`／`ja`／`en`、話題模式或管理者私訊模式。歡迎、封鎖、節流、無法轉送提示，以及訊息間隔和清理排程可自訂；未指定就用安全預設。缺少工具時先引導我安裝。
+> 先檢查作業系統、Node.js 24 以上、pnpm、Windows 的 PowerShell 7，以及 Cloudflare／Telegram 準備狀態。只問缺少的選項：新建或沿用部署、管理端及預設語言 `zh`／`ja`／`en`、話題模式或管理者私訊模式。歡迎、封鎖、節流、無法轉送提示，以及訊息間隔可自訂；未指定就用安全預設。缺少工具時先引導我安裝。
 >
 > 使用我的 Worker、D1 和 Bot，透過 `tools/` 安全取得管理者與群組 ID。依下方流程完成依賴、測試、`wrangler.jsonc`、`vars.BOT_LANGUAGE`、資料庫遷移、Secrets／Variables 和 Worker 部署。新部署確認 `/ready` 成功後才註冊 Webhook；既有部署先辨識資源、備份 D1，再沿用原設定和憑證。
 >
@@ -85,7 +85,7 @@ Cloudflare API Token 需要該帳戶的 Workers Scripts Edit 和 D1 Edit 權限�
 | `MESSAGE_INTERVAL_SECONDS` | Text，可選 | 一般訊息間隔，預設 2 秒，範圍 0–60 |
 | `TIME_ZONE` | Text，可選 | 自動封鎖通知與封鎖清單的時區，IANA 名稱如 `Asia/Taipei`，預設 `UTC` |
 
-未設定的提示訊息使用對應語言的預設翻譯；自訂文字只覆蓋部署語言，最多 4096 字元，其他語言仍使用內建翻譯。這四種文字只能用變數修改；訊息間隔也能在「過濾設定」用按鈕修改，按鈕的設定優先於變數。[清理排程](https://developers.cloudflare.com/workers/configuration/cron-triggers/)在 `triggers.crons` 調整，採 UTC；範例 `17 3 * * *` 是每日 03:17 UTC，不是使用者本機時間。關閉排程也會停用定期清理。
+未設定的提示訊息使用對應語言的預設翻譯；自訂文字只覆蓋部署語言，最多 4096 字元，其他語言仍使用內建翻譯。這四種文字只能用變數修改；訊息間隔也能在「過濾設定」用按鈕修改，按鈕的設定優先於變數。[排程](https://developers.cloudflare.com/workers/configuration/cron-triggers/)在 `triggers.crons` 設定；範例 `* * * * *` 每分鐘執行，用來刪除到期的管理選單，並在每日 03:17 UTC 清理舊資料。改成其他排程時，每次執行都會做這兩件事，選單會較晚刪除；關閉排程則兩者都停用。
 
 ```powershell
 if (-not (Test-Path -LiteralPath private-credentials/telegram-webhook-secret.dpapi)) {
@@ -139,7 +139,7 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 - **開關類設定**：通知、訊息類型、AI 與門檻直接點按鈕切換。
 - **開關**：按鈕直接顯示「開啟」或「關閉」，點一下就切換；過濾設定的「AI 判斷」則點開後再切換。
 - **需要打字的設定**：關鍵字、正則與回覆文字，點按鈕後選單會變成輸入提示，**直接傳送內容**即可（不必回覆），10 分鐘內有效。按「返回」、改點其他按鈕或傳送指令就會取消。
-- **舊選單**：重新開選單時，Bot 會刪掉同一處的上一則選單；超過 48 小時刪不掉的，改成一行提示。通知、轉送的訊息與使用者資料卡不會刪。
+- **自動刪除**：選單和你叫出選單的指令，會在約 10 分鐘後刪除；操作選單會重新計時。通知、轉送的訊息、使用者資料卡與一般使用者的訊息不會刪。Bot 在管理群組需要刪除訊息權限。
 
 按鈕與輸入只接受管理者操作。
 
@@ -198,7 +198,7 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 
 規則與類型檢查都在記憶體內進行，不增加 D1 用量。
 
-升級前套用 `0008_keyword_blocklist.sql`、`0009_block_notice.sql`、`0010_group_fallback.sql`、`0011_keyword_exemption.sql`、`0012_spam_filters.sql`、`0013_ai_keywords.sql`、`0014_input_prompts.sql`、`0015_block_reply_switch.sql`、`0016_custom_settings.sql`、`0017_ai_threshold_steps.sql`、`0018_blocked_messages.sql` 與 `0019_menu_messages.sql`；`0019` 記錄最後一則管理選單；`0018` 新增自動封鎖原文的留存；`0017` 把先前的 AI 門檻進位到新的選項（例如 65% 變成 70%）；`0016` 新增傳訊間隔與答題驗證的設定，答題驗證預設關閉，不受舊設定影響；`0015` 新增封鎖回覆的開關，既有內容維持開啟；`0014` 記錄正在等待輸入的設定；`0013` 新增 AI 黑名單並預設開啟 AI 加詞；`0012` 預設開啟四種訊息類型的封鎖與 AI 判斷；`0011` 會把已被管理者回覆過的既有使用者設為免比對。v1.3 的舊算術驗證已移除，舊的 `CAPTCHA_ENABLED` 變數會被忽略；舊資料欄位保留不刪。升級時仍在答題的使用者之後直接轉送，暫存的第一則訊息不再補送。
+升級前套用 `0008_keyword_blocklist.sql`、`0009_block_notice.sql`、`0010_group_fallback.sql`、`0011_keyword_exemption.sql`、`0012_spam_filters.sql`、`0013_ai_keywords.sql`、`0014_input_prompts.sql`、`0015_block_reply_switch.sql`、`0016_custom_settings.sql`、`0017_ai_threshold_steps.sql`、`0018_blocked_messages.sql`、`0019_menu_messages.sql` 與 `0020_message_deletions.sql`，並把 `triggers.crons` 改成 `* * * * *`；`0020` 記錄待刪除的管理選單，取代 `0019`；`0018` 新增自動封鎖原文的留存；`0017` 把先前的 AI 門檻進位到新的選項（例如 65% 變成 70%）；`0016` 新增傳訊間隔與答題驗證的設定，答題驗證預設關閉，不受舊設定影響；`0015` 新增封鎖回覆的開關，既有內容維持開啟；`0014` 記錄正在等待輸入的設定；`0013` 新增 AI 黑名單並預設開啟 AI 加詞；`0012` 預設開啟四種訊息類型的封鎖與 AI 判斷；`0011` 會把已被管理者回覆過的既有使用者設為免比對。v1.3 的舊算術驗證已移除，舊的 `CAPTCHA_ENABLED` 變數會被忽略；舊資料欄位保留不刪。升級時仍在答題的使用者之後直接轉送，暫存的第一則訊息不再補送。
 
 ### 資料與限制
 
@@ -245,7 +245,7 @@ Telegram の個別チャットを管理者へ転送し、Bot を通して返信�
 
 > プログラミングの経験がありません。README を読み、この Telegram 転送 Bot のデプロイを進めてください。ファイル、コマンド、ローカル設定、検証はあなたが担当し、私はログイン、BotFather、権限の承認、安全な入力だけ行います。必要な操作を一つずつ案内し、結果を確認してから次に進んでください。
 >
-> OS、Node.js 24 以降、pnpm、Windows なら PowerShell 7、Cloudflare／Telegram の準備状況を確認してください。未決定の項目だけ質問してください：新規か既存か、管理側と既定の言語 `zh`／`ja`／`en`、トピックモードか管理者個別チャットモードか。開始時・ブロック時・送信頻度制限時・転送不可の案内、送信間隔、クリーンアップ時刻は任意で変更し、指定がなければ安全な既定値を使ってください。不足するツールは導入を案内してください。
+> OS、Node.js 24 以降、pnpm、Windows なら PowerShell 7、Cloudflare／Telegram の準備状況を確認してください。未決定の項目だけ質問してください：新規か既存か、管理側と既定の言語 `zh`／`ja`／`en`、トピックモードか管理者個別チャットモードか。開始時・ブロック時・送信頻度制限時・転送不可の案内、送信間隔は任意で変更し、指定がなければ安全な既定値を使ってください。不足するツールは導入を案内してください。
 >
 > 私の Worker、D1、Bot を使い、`tools/` で管理者／グループ ID を安全に取得してください。下の手順で依存関係、テスト、`wrangler.jsonc`、`vars.BOT_LANGUAGE`、データベース移行、Secrets／Variables、Worker のデプロイを進めてください。新規なら `/ready` の成功後に Webhook を登録してください。既存なら対象のリソースを確認して D1 をバックアップし、元の設定と認証情報を使ってください。
 >
@@ -314,7 +314,7 @@ Cloudflare Worker の Variables and Secrets に次を設定します。
 | `MESSAGE_INTERVAL_SECONDS` | Text、省略可 | 通常メッセージの間隔。既定は 2 秒、範囲は 0–60 |
 | `TIME_ZONE` | Text、省略可 | 自動ブロック通知とブロック一覧のタイムゾーン。`Asia/Tokyo` などの IANA 名、既定は `UTC` |
 
-未設定の案内は対応する言語の既定の翻訳を使います。カスタム文はデプロイ言語だけに適用し、最大 4096 文字です。他言語には組み込みの翻訳を使います。この4種類の文言は変数でのみ変更します。送信間隔は「フィルター設定」のボタンでも変更でき、ボタンの設定が変数より優先されます。[クリーンアップのスケジュール](https://developers.cloudflare.com/workers/configuration/cron-triggers/)は `triggers.crons` で変更し、時刻は UTC です。例の `17 3 * * *` は毎日 03:17 UTC で、ユーザーの現地時刻ではありません。スケジュールを無効にすると定期クリーンアップも停止します。
+未設定の案内は対応する言語の既定の翻訳を使います。カスタム文はデプロイ言語だけに適用し、最大 4096 文字です。他言語には組み込みの翻訳を使います。この4種類の文言は変数でのみ変更します。送信間隔は「フィルター設定」のボタンでも変更でき、ボタンの設定が変数より優先されます。[クリーンアップのスケジュール](https://developers.cloudflare.com/workers/configuration/cron-triggers/)は `triggers.crons` で設定します。例の `* * * * *` は毎分実行し、期限が来た管理メニューを削除するほか、毎日 03:17 UTC に古いデータを整理します。ほかのスケジュールにすると、実行のたびに両方を行うため、メニューの削除は遅くなります。無効にすると両方とも停止します。
 
 ```powershell
 if (-not (Test-Path -LiteralPath private-credentials/telegram-webhook-secret.dpapi)) {
@@ -368,7 +368,7 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 - **切り替え式の設定**：通知、メッセージの種類、AI としきい値はボタンで切り替えます。
 - **スイッチ**：ボタンに「有効」「無効」を表示し、押すとその場で切り替わります。フィルター設定の「AI 判定」は開いた画面で切り替えます。
 - **入力が必要な設定**：キーワード、正規表現、返信文は、ボタンを押すとメニューが入力案内に変わるので、**そのまま内容を送信**します（返信は不要）。10分以内に送信してください。「戻る」、別のボタン、コマンドで取り消せます。
-- **古いメニュー**：メニューを開き直すと、同じ場所の前のメニューを削除します。48時間を過ぎて削除できない場合は、1行の案内に置き換えます。通知、転送したメッセージ、ユーザー情報カードは削除しません。
+- **自動削除**：メニューと、メニューを開いた管理者のコマンドは約10分後に削除します。メニューを操作すると時間を数え直します。通知、転送したメッセージ、ユーザー情報カード、ユーザーのメッセージは削除しません。管理グループではメッセージ削除権限が必要です。
 
 ボタンと入力を使えるのは管理者だけです。
 
@@ -427,7 +427,7 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 
 ルールと種類の照合はメモリ内で行い、D1 の使用量は増えません。
 
-更新前に `0008_keyword_blocklist.sql`、`0009_block_notice.sql`、`0010_group_fallback.sql`、`0011_keyword_exemption.sql`、`0012_spam_filters.sql`、`0013_ai_keywords.sql`、`0014_input_prompts.sql`、`0015_block_reply_switch.sql`、`0016_custom_settings.sql`、`0017_ai_threshold_steps.sql`、`0018_blocked_messages.sql`、`0019_menu_messages.sql` を適用してください。`0019` は最新の管理メニューを記録します。`0018` は自動ブロックのきっかけになったメッセージの保存を追加します。`0017` は以前の AI しきい値を新しい選択肢に切り上げます（65% は 70% になります）。`0016` は送信間隔と質問による確認の設定を追加します。質問による確認は以前の設定に関係なくオフです。`0015` はブロック時の返信のオン・オフを追加し、既存の内容はオンのままです。`0014` は入力待ちの設定を記録します。`0013` は AI ブロックリストを追加し、AI による追加を既定でオンにします。`0012` は4種類のメッセージの即ブロックと AI 判定を既定で有効にします。`0011` は管理者がすでに返信したユーザーを照合対象から外します。従来の計算確認は削除し、古い `CAPTCHA_ENABLED` 変数は無視されます。古いデータ列は残します。更新時に回答待ちだったユーザーはその後そのまま転送され、一時保存された最初のメッセージは自動転送されません。
+更新前に `0008_keyword_blocklist.sql`、`0009_block_notice.sql`、`0010_group_fallback.sql`、`0011_keyword_exemption.sql`、`0012_spam_filters.sql`、`0013_ai_keywords.sql`、`0014_input_prompts.sql`、`0015_block_reply_switch.sql`、`0016_custom_settings.sql`、`0017_ai_threshold_steps.sql`、`0018_blocked_messages.sql`、`0019_menu_messages.sql`、`0020_message_deletions.sql` を適用し、`triggers.crons` を `* * * * *` に変更してください。`0020` は削除予定の管理メニューを記録し、`0019` を置き換えます。`0018` は自動ブロックのきっかけになったメッセージの保存を追加します。`0017` は以前の AI しきい値を新しい選択肢に切り上げます（65% は 70% になります）。`0016` は送信間隔と質問による確認の設定を追加します。質問による確認は以前の設定に関係なくオフです。`0015` はブロック時の返信のオン・オフを追加し、既存の内容はオンのままです。`0014` は入力待ちの設定を記録します。`0013` は AI ブロックリストを追加し、AI による追加を既定でオンにします。`0012` は4種類のメッセージの即ブロックと AI 判定を既定で有効にします。`0011` は管理者がすでに返信したユーザーを照合対象から外します。従来の計算確認は削除し、古い `CAPTCHA_ENABLED` 変数は無視されます。古いデータ列は残します。更新時に回答待ちだったユーザーはその後そのまま転送され、一時保存された最初のメッセージは自動転送されません。
 
 ### データと制限
 
@@ -474,7 +474,7 @@ Give the repository link and this prompt to an AI coding assistant that can read
 
 > I have no coding experience. Read the README and deploy this Telegram private-message relay bot with me. Handle files, commands, local configuration, and verification. I will handle sign-in, BotFather, permissions, and secure input. Give me one action at a time, check its result, and continue.
 >
-> Check my OS, Node.js 24 or newer, pnpm, PowerShell 7 on Windows, and Cloudflare/Telegram setup. Ask only for missing choices: new or existing deployment, admin and default language `zh`/`ja`/`en`, and topic mode or admin private-chat mode. Offer optional welcome, blocked-user, rate-limit, and unsupported-message notices, a message interval, and a cleanup schedule; otherwise use safe defaults. Help me install any missing tools.
+> Check my OS, Node.js 24 or newer, pnpm, PowerShell 7 on Windows, and Cloudflare/Telegram setup. Ask only for missing choices: new or existing deployment, admin and default language `zh`/`ja`/`en`, and topic mode or admin private-chat mode. Offer optional welcome, blocked-user, rate-limit, and unsupported-message notices, and a message interval; otherwise use safe defaults. Help me install any missing tools.
 >
 > Use my Worker, D1, and bot, and obtain my numeric admin/group IDs safely with `tools/`. Follow the steps below for dependencies, tests, `wrangler.jsonc`, `vars.BOT_LANGUAGE`, database migrations, Secrets/Variables, and Worker deployment. For a new deployment, confirm `/ready` before registering the webhook. For an existing deployment, identify its resources, back up D1, and reuse its settings and credentials.
 >
@@ -543,7 +543,7 @@ Set these under the Worker's Variables and Secrets in Cloudflare:
 | `MESSAGE_INTERVAL_SECONDS` | Text, optional | Minimum interval for ordinary messages; default 2 seconds, range 0–60 |
 | `TIME_ZONE` | Text, optional | Time zone for auto-block notices and the blocked list, as an IANA name such as `Europe/London`; default `UTC` |
 
-Unset notices use the matching language's defaults. Custom text applies only to the deployment language and is limited to 4096 characters; other languages use built-in translations. These four texts can only be changed with variables. The message interval can also be changed under Filter settings in the admin menu, which takes priority over the variable. Change the [cleanup schedule](https://developers.cloudflare.com/workers/configuration/cron-triggers/) under `triggers.crons`, using UTC: the example `17 3 * * *` means daily at 03:17 UTC, not the user's local time. Disabling the schedule also disables periodic cleanup.
+Unset notices use the matching language's defaults. Custom text applies only to the deployment language and is limited to 4096 characters; other languages use built-in translations. These four texts can only be changed with variables. The message interval can also be changed under Filter settings in the admin menu, which takes priority over the variable. The [schedule](https://developers.cloudflare.com/workers/configuration/cron-triggers/) is set under `triggers.crons`: the example `* * * * *` runs every minute to delete expired admin menus, and cleans up old data daily at 03:17 UTC. With any other schedule, each run does both, so menus are deleted later. Disabling the schedule stops both.
 
 ```powershell
 if (-not (Test-Path -LiteralPath private-credentials/telegram-webhook-secret.dpapi)) {
@@ -597,7 +597,7 @@ Apart from `/unblock USER_ID`, everything is done with the buttons from `/start`
 - **Switches**: notices, message types, the AI check, and its threshold change with a tap.
 - **Switches**: buttons show "on" or "off" and switch when tapped; AI check under Filter settings opens a page with its switch.
 - **Settings you type**: for keywords, regex rules, and reply texts, the menu turns into a prompt after you tap the button; **just send the value** within 10 minutes, no reply needed. Back, any other button, or a command cancels it.
-- **Old menus**: opening the menu again deletes the previous one in the same place. One older than 48 hours cannot be deleted and turns into a one-line note instead. Notices, relayed messages, and user cards are never deleted.
+- **Auto-delete**: a menu and the admin command that opened it are deleted after about 10 minutes; using the menu restarts the time. Notices, relayed messages, user cards, and users' messages are never deleted. In the admin group the bot needs the delete messages permission.
 
 Only the admin can use the buttons and prompts.
 
@@ -656,7 +656,7 @@ Any block, automatic or manual, deletes the user's topic; a manual block is conf
 
 Rule and type checks run in memory and add no D1 usage.
 
-Apply `0008_keyword_blocklist.sql`, `0009_block_notice.sql`, `0010_group_fallback.sql`, `0011_keyword_exemption.sql`, `0012_spam_filters.sql`, `0013_ai_keywords.sql`, `0014_input_prompts.sql`, `0015_block_reply_switch.sql`, `0016_custom_settings.sql`, `0017_ai_threshold_steps.sql`, `0018_blocked_messages.sql`, and `0019_menu_messages.sql` before upgrading. `0019` records the latest admin menu. `0018` starts keeping the message behind each automatic block. `0017` moves an earlier AI threshold up to the next new choice (65% becomes 70%). `0016` adds the message interval and question check settings; the question check is off whatever the old settings were. `0015` adds the on/off switch for the block reply, leaving existing replies on. `0014` records which setting is waiting for input. `0013` adds the AI blocklist, with AI additions on by default. `0012` turns on blocking of the four message types and the AI check by default. `0011` exempts existing users the admin has already replied to. The arithmetic check was removed, and an old `CAPTCHA_ENABLED` variable is ignored. Old data columns are kept. Users still answering a question when you upgrade are relayed directly afterwards; their staged first message is not replayed.
+Apply `0008_keyword_blocklist.sql`, `0009_block_notice.sql`, `0010_group_fallback.sql`, `0011_keyword_exemption.sql`, `0012_spam_filters.sql`, `0013_ai_keywords.sql`, `0014_input_prompts.sql`, `0015_block_reply_switch.sql`, `0016_custom_settings.sql`, `0017_ai_threshold_steps.sql`, `0018_blocked_messages.sql`, `0019_menu_messages.sql`, and `0020_message_deletions.sql` before upgrading, and change `triggers.crons` to `* * * * *`. `0020` records the admin menus to delete and replaces `0019`. `0018` starts keeping the message behind each automatic block. `0017` moves an earlier AI threshold up to the next new choice (65% becomes 70%). `0016` adds the message interval and question check settings; the question check is off whatever the old settings were. `0015` adds the on/off switch for the block reply, leaving existing replies on. `0014` records which setting is waiting for input. `0013` adds the AI blocklist, with AI additions on by default. `0012` turns on blocking of the four message types and the AI check by default. `0011` exempts existing users the admin has already replied to. The arithmetic check was removed, and an old `CAPTCHA_ENABLED` variable is ignored. Old data columns are kept. Users still answering a question when you upgrade are relayed directly afterwards; their staged first message is not replayed.
 
 ### Data and limits
 
