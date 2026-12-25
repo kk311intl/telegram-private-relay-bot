@@ -752,6 +752,8 @@ test("ready 拒絕缺少新 migration 的 D1，套用後恢復", async () => {
     db.database.exec(readFileSync(new URL("../migrations/0015_block_reply_switch.sql", import.meta.url), "utf8"));
     assert.equal((await worker.fetch(request(), auditEnv(db))).status, 503);
     db.database.exec(readFileSync(new URL("../migrations/0016_custom_settings.sql", import.meta.url), "utf8"));
+    assert.equal((await worker.fetch(request(), auditEnv(db))).status, 503);
+    db.database.exec(readFileSync(new URL("../migrations/0018_blocked_messages.sql", import.meta.url), "utf8"));
     assert.equal((await worker.fetch(request(), auditEnv(db))).status, 200);
   } finally { db.close(); }
 });
@@ -2360,6 +2362,43 @@ test("輸入依送出時間排序：update_id 變小仍生效，較舊的重送�
   assert.equal((await db.prepare("SELECT keyword_reply FROM bot_settings").first()).keyword_reply, "二");
   // Values stored by v1.7.0 were bare update_ids and must stay older than any new change.
   assert.ok(commandOrder({ date: 1_797_900_000 }, {_updateLease: { id: 1 } }) > 999_999_999_999);
+}));
+
+test("自動封鎖時留存觸發的原文，不在 Bot 顯示；重送不重複，寫入失敗不影響封鎖，180 天後清除", () => withDatabaseMock(async (db) => {
+  const env = { ...auditEnv(db), MESSAGE_INTERVAL_SECONDS: "0" }, calls = [];
+  globalThis.fetch = recordCalls(calls);
+  const kept = async () => (await db.prepare("SELECT user_id, reason, message FROM blocked_messages ORDER BY id").all()).results;
+  const from = (id) => ({ chat: { id, type: "private" }, from: { id, is_bot: false, first_name: "甲" } });
+  await processUpdate({ message: adminInput(10, "keywords_add", "加群") }, env);
+  await processUpdate({ message: userMessage(20, { text: "你好" }) }, env);
+  assert.deepEqual(await kept(), []);
+  const spam = { ...from(3), text: "加群\n看連結", entities: [{ type: "text_link", offset: 3, length: 3, url: "https://spam.example/" }],
+    reply_to_message: { message_id: 1, text: "先前的訊息" } };
+  await processUpdate({ message: userMessage(21, spam) }, env);
+  await processUpdate({ message: userMessage(21, spam) }, env);
+  await processUpdate({ message: userMessage(22, { ...from(3), text: "加群第二則" }) }, env);
+  const [row, ...others] = await kept();
+  assert.equal(others.length, 0);
+  assert.deepEqual([row.user_id, JSON.parse(row.reason)], ["3", { kind: "keyword", detail: "加群" }]);
+  const saved = JSON.parse(row.message);
+  assert.deepEqual([saved.text, saved.entities[0].url, saved.from.first_name, saved.reply_to_message],
+    ["加群\n看連結", "https://spam.example/", "甲", undefined]);
+  assert.equal(calls.some((call) => call.payload.text?.includes("看連結")), false);
+
+  const clean = async () => {
+    let cleanup;
+    await worker.scheduled({}, env, { waitUntil(promise) { cleanup = promise; } });
+    await cleanup;
+    return (await kept()).length;
+  };
+  const now = Math.floor(Date.now() / 1000);
+  db.database.prepare("UPDATE blocked_messages SET created_at = ?").run(now - 179 * 86400);
+  assert.equal(await clean(), 1);
+  db.database.prepare("UPDATE blocked_messages SET created_at = ?").run(now - 181 * 86400);
+  assert.equal(await clean(), 0);
+  db.database.exec("DROP TABLE blocked_messages");
+  await processUpdate({ message: userMessage(30, { ...from(4), text: "加群" }) }, env);
+  assert.equal(await isBlocked(db, "4"), 1);
 }));
 
 test("已封鎖者殘留的話題可再按封鎖刪除，且不回覆對方", () => withDatabaseMock(async (db) => {

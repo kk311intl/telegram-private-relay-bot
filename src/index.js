@@ -928,6 +928,16 @@ async function sendBlockReply(env, userId, text) {
   });
 }
 
+// The blocked message is never relayed, so D1 has the only copy to review a block with.
+async function keepBlockedMessage({ reply_to_message, ...message }, reason, now, env) {
+  try {
+    await env.BOT_DB.prepare("INSERT INTO blocked_messages(user_id, reason, message, created_at) VALUES (?, ?, ?, ?)")
+      .bind(String(message.from.id), JSON.stringify(reason), JSON.stringify(message), now).run();
+  } catch (error) {
+    console.log(JSON.stringify({ event: "blocked_message_not_kept", error: sanitizeError(error) }));
+  }
+}
+
 async function autoBlock(message, reason, env) {
   const now = Math.floor(Date.now() / 1000), from = message.from;
   // The notice timestamp keeps the first follow-up hour silent; later messages get the usual blocked notice.
@@ -943,6 +953,7 @@ async function autoBlock(message, reason, env) {
   // Only the update that actually blocked the sender reports it, so retries and floods notify once.
   if (Number(result.meta?.changes || 0) !== 1) return;
   // Best effort from here: the block is stored, and a retry must not block, reply or notify twice.
+  await keepBlockedMessage(message, reason, now, env);
   const topicRemoved = await removeUserTopic(env, from.id).catch(() => false);
   const settings = await loadSettings(env);
   await sendBlockReply(env, from.id, settings.replyOn && settings.reply);
@@ -2493,6 +2504,7 @@ async function cleanDatabase(db) {
       WHERE COALESCE(updated_at, processed_at) < ?
     `).bind(now - 7 * 86400),
     db.prepare("DELETE FROM message_map WHERE created_at < ?").bind(now - 30 * 86400),
+    db.prepare("DELETE FROM blocked_messages WHERE created_at < ?").bind(now - 180 * 86400),
     db.prepare("DELETE FROM media_group_messages WHERE created_at < ?").bind(now - 2 * 86400),
     db.prepare("DELETE FROM media_groups WHERE created_at < ?").bind(now - 2 * 86400),
     db.prepare("DELETE FROM rate_admissions WHERE created_at < ?").bind(now - 2 * 86400),
@@ -2517,6 +2529,7 @@ async function readiness(env) {
         (SELECT user_generation FROM media_groups LIMIT 1) AS album_generation,
         (SELECT lease_token FROM media_groups LIMIT 1) AS album_lease,
         (SELECT COUNT(*) FROM rate_admissions WHERE 0) AS admissions,
+        (SELECT COUNT(message) FROM blocked_messages WHERE 0) AS blocked_messages,
         (SELECT COUNT(*) FROM bot_settings WHERE id = 1 AND blocked_keywords IS NOT NULL
           AND keywords_message_id >= 0 AND block_notice IN (0, 1)
           AND block_notice_message_id >= 0 AND group_alert_at >= 0
