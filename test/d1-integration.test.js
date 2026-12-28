@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import worker, { commandOrder, configurationIssue, formatDateTime, matchesKeyword, normalizeKeyword, processUpdate } from "../src/index.js";
+import worker, { commandOrder, configurationIssue, formatDateTime, isDeletedAccount, matchesKeyword, normalizeKeyword, processUpdate } from "../src/index.js";
 import { t } from "../src/i18n.js";
 
 class BoundStatement {
@@ -644,9 +644,10 @@ test("七天後清理非封鎖清除控制紀錄，保留封鎖紀錄與重新�
     VALUES ('2',0,1,?,?,?),('3',1,1,?,?,?),('4',0,0,?,?,?)`)
     .bind(old, old, old, old, old, old, old, old, old).run();
   await db.prepare("UPDATE users SET captcha_verified=1 WHERE user_id='4'").run();
-  let cleanup;
-  await worker.scheduled({}, auditEnv(db), { waitUntil(promise) { cleanup = promise; } });
-  await cleanup;
+  globalThis.fetch = async () => telegramResponse(true);
+  const work = [];
+  await worker.scheduled({}, auditEnv(db), { waitUntil(promise) { work.push(promise); } });
+  await Promise.all(work);
   assert.equal(await db.prepare("SELECT * FROM users WHERE user_id='2'").first(), null);
   assert.ok(await db.prepare("SELECT * FROM users WHERE user_id='3'").first());
   assert.ok(await db.prepare("SELECT * FROM users WHERE user_id='4'").first());
@@ -758,6 +759,8 @@ test("ready 拒絕缺少新 migration 的 D1，套用後恢復", async () => {
     db.database.exec(readFileSync(new URL("../migrations/0019_menu_messages.sql", import.meta.url), "utf8"));
     assert.equal((await worker.fetch(request(), auditEnv(db))).status, 503);
     db.database.exec(readFileSync(new URL("../migrations/0020_message_deletions.sql", import.meta.url), "utf8"));
+    assert.equal((await worker.fetch(request(), auditEnv(db))).status, 503);
+    db.database.exec(readFileSync(new URL("../migrations/0021_account_checks.sql", import.meta.url), "utf8"));
     assert.equal((await worker.fetch(request(), auditEnv(db))).status, 200);
   } finally { db.close(); }
 });
@@ -1790,9 +1793,10 @@ test("每日原有清理移除七天未曾轉送的資料，保留近期、曾�
   const now = Math.floor(Date.now() / 1000), old = now - 8 * 86400;
   db.database.exec(`INSERT INTO users(user_id,captcha_verified,blocked,created_at,updated_at) VALUES
     ('2',0,0,${old},${old}),('3',0,0,${now},${now}),('4',1,0,${old},${old}),('5',0,1,${old},${old})`);
-  let cleanup;
-  await worker.scheduled({}, auditEnv(db), { waitUntil(promise) { cleanup = promise; } });
-  await cleanup;
+  globalThis.fetch = async () => telegramResponse(true);
+  const work = [];
+  await worker.scheduled({}, auditEnv(db), { waitUntil(promise) { work.push(promise); } });
+  await Promise.all(work);
   assert.deepEqual((await db.prepare("SELECT user_id FROM users ORDER BY user_id").all()).results
     .map((row) => row.user_id), ["3", "4", "5"]);
 }));
@@ -2390,9 +2394,9 @@ test("自動封鎖時留存觸發的原文，不在 Bot 顯示；重送不重複
   assert.equal(calls.some((call) => call.payload.text?.includes("看連結")), false);
 
   const clean = async () => {
-    let cleanup;
-    await worker.scheduled({}, env, { waitUntil(promise) { cleanup = promise; } });
-    await cleanup;
+    const work = [];
+    await worker.scheduled({}, env, { waitUntil(promise) { work.push(promise); } });
+    await Promise.all(work);
     return (await kept()).length;
   };
   const now = Math.floor(Date.now() / 1000);
@@ -2423,6 +2427,7 @@ test("選單與叫出選單的指令滿 10 分鐘後刪除，不立即回收；�
     const work = [];
     await worker.scheduled(event, env, { waitUntil(promise) { work.push(promise); } });
     await Promise.all(work);
+    calls = calls.filter((call) => call.method !== "getChat"); // The account check has its own test.
     return calls.map((call) => [call.method, call.payload.chat_id, call.payload.message_ids]);
   };
   const at = (id, chat) => ({ message: { message_id: id, chat } });
@@ -2935,4 +2940,71 @@ test("處理狀態的 Webhook 待處理數不含這次查詢本身", async () =>
     assert.equal((await worker.fetch(callbackRequest(8200, adminTap("m:status")), auditEnv(db))).status, 200);
     assert.ok(text.includes(`${t("zh", "statusPending")}：${shown}\n`), text);
   });
+});
+
+test("每 24 小時用 getChat 檢查帳號：只刪確認註銷者的資料，查不到或暫時失敗都保留；升級後立即分批跑完", () => withDatabaseMock(async (db) => {
+  const start = Date.parse("2026-12-28T06:00:00Z");
+  let clock = start, calls = [];
+  Date.now = () => clock;
+  const person = (id, extra = {}) => ({ id: Number(id), type: "private", first_name: "甲", can_send_gift: true, ...extra });
+  const gone = (id) => ({ id: Number(id), type: "private", first_name: "", accepted_gift_types: {} });
+  const answers = { 3: () => telegramResponse(gone(3)), 4: () => telegramResponse(null, 400, "Bad Request: chat not found"),
+    5: () => telegramResponse(person(5, { first_name: "" })) };
+  globalThis.fetch = async (url, init) => {
+    const method = String(url).split("/").pop(), { chat_id: id } = JSON.parse(init.body);
+    assert.equal(method, "getChat");
+    calls.push(id);
+    return answers[id]?.() ?? telegramResponse(person(id));
+  };
+  const tick = async (minutes = 1) => {
+    clock += minutes * 60000; calls = [];
+    const work = [];
+    await worker.scheduled({ cron: "* * * * *", scheduledTime: clock }, auditEnv(db), { waitUntil(promise) { work.push(promise); } });
+    await Promise.all(work);
+    return calls.length;
+  };
+  const users = () => db.database.prepare("SELECT user_id FROM users").all().map((row) => row.user_id);
+  const now = Math.floor(start / 1000);
+  for (let id = 2; id < 27; id += 1) {
+    db.database.prepare("INSERT INTO users(user_id, blocked, captcha_verified, created_at, updated_at) VALUES (?, ?, 1, ?, ?)")
+      .run(String(id), id === 3 ? 1 : 0, now, now);
+  }
+  for (const id of ["2", "3"]) {
+    db.database.prepare("INSERT INTO message_map VALUES (?, 1, '-1001', ?, ?, ?)").run(id, Number(id), id, now);
+    db.database.prepare("INSERT INTO rate_admissions VALUES (?, 0, 'k', ?)").run(id, now);
+    db.database.prepare(`INSERT INTO media_groups(source_chat_id, media_group_id, user_id, direction, state, updated_at_ms, created_at)
+      VALUES (?, 'g', ?, 'user_to_admin', 'done', 1, ?)`).run(id, id, now);
+    db.database.prepare("INSERT INTO media_group_messages VALUES (?, 'g', 1, ?)").run(id, now);
+    db.database.prepare("INSERT INTO blocked_messages(user_id, reason, message, created_at) VALUES (?, '{}', '{}', ?)").run(id, now);
+  }
+
+  assert.deepEqual([await tick(), await tick(), await tick()], [20, 5, 0]);
+  assert.equal(users().length, 24);
+  assert.equal(users().includes("3"), false);
+  for (const table of ["message_map", "rate_admissions", "media_groups"]) {
+    assert.deepEqual(db.database.prepare(`SELECT user_id FROM ${table}`).all().map((row) => row.user_id), ["2"], table);
+  }
+  assert.equal(db.database.prepare("SELECT COUNT(*) AS n FROM media_group_messages").get().n, 1);
+  assert.equal(db.database.prepare("SELECT COUNT(*) AS n FROM blocked_messages").get().n, 2);
+
+  // Not again within 24 hours; then a busy Telegram stops the batch, and the others go first afterwards.
+  assert.equal(await tick(23 * 60), 0);
+  answers[2] = () => telegramResponse(null, 429, "Too Many Requests");
+  assert.equal(await tick(60), 1);
+  assert.equal(await tick(), 20);
+  assert.equal(calls.includes("2"), false);
+  assert.equal(await tick(), 3);
+  answers[2] = () => telegramResponse(gone(2));
+  assert.equal(await tick(10), 1);
+  assert.equal(users().includes("2"), false);
+  assert.equal(users().length, 23);
+}));
+
+test("帳號註銷判定：任何名稱、使用者名稱、可送禮標記或非預期回應都不算註銷", () => {
+  const gone = { id: 7, type: "private", first_name: "" };
+  assert.equal(isDeletedAccount(gone, "7"), true);
+  for (const chat of [null, true, {}, { ...gone, id: 8 }, { ...gone, type: "group" }, { id: 7, type: "private" },
+    { ...gone, first_name: "甲" }, { ...gone, last_name: "甲" }, { ...gone, username: "abcde" }, { ...gone, can_send_gift: true }]) {
+    assert.equal(isDeletedAccount(chat, "7"), false, JSON.stringify(chat));
+  }
 });

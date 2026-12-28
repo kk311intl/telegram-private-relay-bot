@@ -62,6 +62,10 @@ let languageWebhookToken;
 const MENU_LIFETIME_SECONDS = 600;
 const DELETION_BATCH = 20;
 const DAILY_CLEANUP_UTC = "03:17";
+const ACCOUNT_CHECK_SECONDS = 86400;
+const ACCOUNT_RETRY_SECONDS = 600;
+// Leaves room for the menu deletions in the 50 outgoing requests a free Worker may make per run.
+const ACCOUNT_CHECK_BATCH = 20;
 // One settings read per warm Worker per minute, not per relayed message.
 const settingsCache = new WeakMap();
 
@@ -164,7 +168,8 @@ export default {
 
   async scheduled(event, env, ctx) {
     ctx.waitUntil(deleteExpiredMessages(env));
-    // One trigger does both jobs, because Cloudflare limits triggers per account. Any other schedule cleans on each run.
+    ctx.waitUntil(removeDeletedAccounts(env));
+    // One trigger does every job, because Cloudflare limits triggers per account. Any other schedule cleans on each run.
     if (event.cron !== "* * * * *" || new Date(event.scheduledTime).toISOString().slice(11, 16) === DAILY_CLEANUP_UTC) {
       ctx.waitUntil(cleanDatabase(env.BOT_DB));
     }
@@ -2575,6 +2580,56 @@ async function cleanDatabase(db) {
   ]);
 }
 
+// Every user is looked up once per 24 hours, a batch per run. Deleted accounts lose their routing data;
+// blocked_messages and learned words stay, because they are still useful against others.
+async function removeDeletedAccounts(env) {
+  const db = env.BOT_DB;
+  const now = Math.floor(Date.now() / 1000);
+  const { results } = await db.prepare(`
+    SELECT user_id FROM users WHERE account_checked_at <= ? ORDER BY account_checked_at LIMIT ?
+  `).bind(now - ACCOUNT_CHECK_SECONDS, ACCOUNT_CHECK_BATCH).all();
+  if (!results.length) return;
+  const writes = [];
+  const count = { checked: 0, removed: 0, unavailable: 0 };
+  const checkedAt = (userId, time) =>
+    db.prepare("UPDATE users SET account_checked_at = ? WHERE user_id = ?").bind(time, userId);
+  for (const { user_id: userId } of results) {
+    try {
+      const chat = await telegram(env, "getChat", { chat_id: userId });
+      count.checked += 1;
+      if (!isDeletedAccount(chat, userId)) {
+        writes.push(checkedAt(userId, now));
+        continue;
+      }
+      count.removed += 1;
+      writes.push(
+        db.prepare(`DELETE FROM media_group_messages WHERE (source_chat_id, media_group_id) IN
+          (SELECT source_chat_id, media_group_id FROM media_groups WHERE user_id = ?)`).bind(userId),
+        ...["media_groups", "message_map", "rate_admissions", "users"].map((table) =>
+          db.prepare(`DELETE FROM ${table} WHERE user_id = ?`).bind(userId)));
+    } catch (error) {
+      if (isRetryableError(error)) {
+        // Telegram is busy or unreachable: stop here, and let the others go before this one next time.
+        writes.push(checkedAt(userId, now - ACCOUNT_CHECK_SECONDS + ACCOUNT_RETRY_SECONDS));
+        console.log(JSON.stringify({ event: "account_check_paused", error: sanitizeError(error) }));
+        break;
+      }
+      // "chat not found" and the like do not prove that the account was deleted.
+      count.unavailable += 1;
+      writes.push(checkedAt(userId, now));
+    }
+  }
+  await db.batch(writes);
+  console.log(JSON.stringify({ event: "accounts_checked", ...count }));
+}
+
+// The Bot API has no flag for this. A deleted account comes back without any name, and can_send_gift is
+// always there for a regular account, so a name that merely looks empty is never mistaken for a deleted one.
+export function isDeletedAccount(chat, userId) {
+  return chat?.type === "private" && String(chat.id) === String(userId) && chat.first_name === ""
+    && !chat.last_name && !chat.username && !chat.can_send_gift;
+}
+
 async function readiness(env) {
   if (configurationIssue(env)) {
     return json({ ok: false, service: "telegram-private-relay" }, { status: 503 });
@@ -2586,6 +2641,7 @@ async function readiness(env) {
         (SELECT captcha_verified + captcha_message_id FROM users LIMIT 1) AS contact,
         (SELECT language FROM users WHERE language_message_id >= 0 LIMIT 1) AS user_language,
         (SELECT keyword_exempt FROM users LIMIT 1) AS keyword_exempt,
+        (SELECT account_checked_at FROM users LIMIT 1) AS account_checked_at,
         (SELECT lease_token FROM processed_updates LIMIT 1) AS update_lease,
         (SELECT user_generation FROM media_groups LIMIT 1) AS album_generation,
         (SELECT lease_token FROM media_groups LIMIT 1) AS album_lease,

@@ -85,7 +85,7 @@ Cloudflare API Token 需要該帳戶的 Workers Scripts Edit 和 D1 Edit 權限�
 | `MESSAGE_INTERVAL_SECONDS` | Text，可選 | 一般訊息間隔，預設 2 秒，範圍 0–60 |
 | `TIME_ZONE` | Text，可選 | 自動封鎖通知與封鎖清單的時區，IANA 名稱如 `Asia/Taipei`，預設 `UTC` |
 
-未設定的提示訊息使用對應語言的預設翻譯；自訂文字只覆蓋部署語言，最多 4096 字元，其他語言仍使用內建翻譯。這四種文字只能用變數修改；訊息間隔也能在「過濾設定」用按鈕修改，按鈕的設定優先於變數。[排程](https://developers.cloudflare.com/workers/configuration/cron-triggers/)在 `triggers.crons` 設定；範例 `* * * * *` 每分鐘執行，用來刪除到期的管理選單，並在每日 03:17 UTC 清理舊資料。改成其他排程時，每次執行都會做這兩件事，選單會較晚刪除；關閉排程則兩者都停用。
+未設定的提示訊息使用對應語言的預設翻譯；自訂文字只覆蓋部署語言，最多 4096 字元，其他語言仍使用內建翻譯。這四種文字只能用變數修改；訊息間隔也能在「過濾設定」用按鈕修改，按鈕的設定優先於變數。[排程](https://developers.cloudflare.com/workers/configuration/cron-triggers/)在 `triggers.crons` 設定；範例 `* * * * *` 每分鐘執行，用來刪除到期的管理選單、檢查已註銷的帳號，並在每日 03:17 UTC 清理舊資料。改成其他排程時，每次執行都會做這三件事，選單會較晚刪除，帳號檢查也會變慢（每次最多 20 人）；關閉排程則全部停用。
 
 ```powershell
 if (-not (Test-Path -LiteralPath private-credentials/telegram-webhook-secret.dpapi)) {
@@ -198,13 +198,15 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 
 規則與類型檢查都在記憶體內進行，不增加 D1 用量。
 
-升級前套用 `0008_keyword_blocklist.sql`、`0009_block_notice.sql`、`0010_group_fallback.sql`、`0011_keyword_exemption.sql`、`0012_spam_filters.sql`、`0013_ai_keywords.sql`、`0014_input_prompts.sql`、`0015_block_reply_switch.sql`、`0016_custom_settings.sql`、`0017_ai_threshold_steps.sql`、`0018_blocked_messages.sql`、`0019_menu_messages.sql` 與 `0020_message_deletions.sql`，並把 `triggers.crons` 改成 `* * * * *`；`0020` 記錄待刪除的管理選單，取代 `0019`；`0018` 新增自動封鎖原文的留存；`0017` 把先前的 AI 門檻進位到新的選項（例如 65% 變成 70%）；`0016` 新增傳訊間隔與答題驗證的設定，答題驗證預設關閉，不受舊設定影響；`0015` 新增封鎖回覆的開關，既有內容維持開啟；`0014` 記錄正在等待輸入的設定；`0013` 新增 AI 黑名單並預設開啟 AI 加詞；`0012` 預設開啟四種訊息類型的封鎖與 AI 判斷；`0011` 會把已被管理者回覆過的既有使用者設為免比對。v1.3 的舊算術驗證已移除，舊的 `CAPTCHA_ENABLED` 變數會被忽略；舊資料欄位保留不刪。升級時仍在答題的使用者之後直接轉送，暫存的第一則訊息不再補送。
+升級前套用 `0008_keyword_blocklist.sql`、`0009_block_notice.sql`、`0010_group_fallback.sql`、`0011_keyword_exemption.sql`、`0012_spam_filters.sql`、`0013_ai_keywords.sql`、`0014_input_prompts.sql`、`0015_block_reply_switch.sql`、`0016_custom_settings.sql`、`0017_ai_threshold_steps.sql`、`0018_blocked_messages.sql`、`0019_menu_messages.sql`、`0020_message_deletions.sql` 與 `0021_account_checks.sql`，並把 `triggers.crons` 改成 `* * * * *`；`0021` 記錄每位使用者的帳號檢查時間，升級後會立刻開始第一輪檢查並刪除已註銷帳號的資料；`0020` 記錄待刪除的管理選單，取代 `0019`；`0018` 新增自動封鎖原文的留存；`0017` 把先前的 AI 門檻進位到新的選項（例如 65% 變成 70%）；`0016` 新增傳訊間隔與答題驗證的設定，答題驗證預設關閉，不受舊設定影響；`0015` 新增封鎖回覆的開關，既有內容維持開啟；`0014` 記錄正在等待輸入的設定；`0013` 新增 AI 黑名單並預設開啟 AI 加詞；`0012` 預設開啟四種訊息類型的封鎖與 AI 判斷；`0011` 會把已被管理者回覆過的既有使用者設為免比對。v1.3 的舊算術驗證已移除，舊的 `CAPTCHA_ENABLED` 變數會被忽略；舊資料欄位保留不刪。升級時仍在答題的使用者之後直接轉送，暫存的第一則訊息不再補送。
 
 ### 資料與限制
 
 D1 保存路由所需的 User ID、顯示名稱／使用者名稱、話題／訊息 ID、語言偏好與處理狀態；正常轉送的訊息不保存文字，任何訊息都不保存媒體本體。觸發自動封鎖的那則訊息會把 Telegram 傳來的完整內容（文字、連結、按鈕、傳送者資料）存進 D1 的 `blocked_messages`，供部署者備查，180 天後由排程清理刪除；Bot 不提供查詢，封鎖後的其他訊息與手動封鎖不留存。開啟 AI 判斷時，陌生人的文字會送到 Cloudflare Workers AI 判斷；AI 黑名單會保存從垃圾訊息挑出的短詞與來源 User ID。管理端會看到使用者基本資料，這不是匿名服務；話題也不是獨立閱讀權限，管理群組只應加入可信任成員。
 
-儲存資料由部署者管理；Bot 不提供使用者自行清除資料的功能。Telegram 兩端已有的聊天訊息與既有備份需另行管理。封鎖狀態保留至管理者解除；處理狀態不能替代真人收發測試。
+**已註銷帳號**：每位使用者每 24 小時用 `getChat` 查一次，每分鐘最多 20 人。確認帳號已註銷時，刪除該使用者在 D1 的資料、封鎖狀態與訊息對照；自動封鎖原文仍保留到 180 天，AI 黑名單與 Telegram 話題也保留。查詢失敗或回報找不到對話不算註銷，資料不會刪除。
+
+儲存資料由部署者管理；Bot 不提供使用者自行清除資料的功能。Telegram 兩端已有的聊天訊息與既有備份需另行管理。封鎖狀態保留至管理者解除或帳號註銷；處理狀態不能替代真人收發測試。
 
 超過 30 天的轉送對照會在下一次排程清理刪除；對照過期後，舊訊息編輯及管理者私訊模式的回覆可能無法路由。若 Telegram 已轉送卻沒有返回結果，重試仍可能重複送達；先核對兩端再決定重送。保存對照失敗時會重試保存，再嘗試撤回副本；兩者都失敗則停止自動重送並提示發送者。
 
@@ -314,7 +316,7 @@ Cloudflare Worker の Variables and Secrets に次を設定します。
 | `MESSAGE_INTERVAL_SECONDS` | Text、省略可 | 通常メッセージの間隔。既定は 2 秒、範囲は 0–60 |
 | `TIME_ZONE` | Text、省略可 | 自動ブロック通知とブロック一覧のタイムゾーン。`Asia/Tokyo` などの IANA 名、既定は `UTC` |
 
-未設定の案内は対応する言語の既定の翻訳を使います。カスタム文はデプロイ言語だけに適用し、最大 4096 文字です。他言語には組み込みの翻訳を使います。この4種類の文言は変数でのみ変更します。送信間隔は「フィルター設定」のボタンでも変更でき、ボタンの設定が変数より優先されます。[クリーンアップのスケジュール](https://developers.cloudflare.com/workers/configuration/cron-triggers/)は `triggers.crons` で設定します。例の `* * * * *` は毎分実行し、期限が来た管理メニューを削除するほか、毎日 03:17 UTC に古いデータを整理します。ほかのスケジュールにすると、実行のたびに両方を行うため、メニューの削除は遅くなります。無効にすると両方とも停止します。
+未設定の案内は対応する言語の既定の翻訳を使います。カスタム文はデプロイ言語だけに適用し、最大 4096 文字です。他言語には組み込みの翻訳を使います。この4種類の文言は変数でのみ変更します。送信間隔は「フィルター設定」のボタンでも変更でき、ボタンの設定が変数より優先されます。[クリーンアップのスケジュール](https://developers.cloudflare.com/workers/configuration/cron-triggers/)は `triggers.crons` で設定します。例の `* * * * *` は毎分実行し、期限が来た管理メニューの削除と、削除済みアカウントの確認を行うほか、毎日 03:17 UTC に古いデータを整理します。ほかのスケジュールにすると、実行のたびに3つとも行うため、メニューの削除は遅くなり、アカウントの確認も遅くなります（1回最大20人）。無効にするとすべて停止します。
 
 ```powershell
 if (-not (Test-Path -LiteralPath private-credentials/telegram-webhook-secret.dpapi)) {
@@ -427,13 +429,15 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 
 ルールと種類の照合はメモリ内で行い、D1 の使用量は増えません。
 
-更新前に `0008_keyword_blocklist.sql`、`0009_block_notice.sql`、`0010_group_fallback.sql`、`0011_keyword_exemption.sql`、`0012_spam_filters.sql`、`0013_ai_keywords.sql`、`0014_input_prompts.sql`、`0015_block_reply_switch.sql`、`0016_custom_settings.sql`、`0017_ai_threshold_steps.sql`、`0018_blocked_messages.sql`、`0019_menu_messages.sql`、`0020_message_deletions.sql` を適用し、`triggers.crons` を `* * * * *` に変更してください。`0020` は削除予定の管理メニューを記録し、`0019` を置き換えます。`0018` は自動ブロックのきっかけになったメッセージの保存を追加します。`0017` は以前の AI しきい値を新しい選択肢に切り上げます（65% は 70% になります）。`0016` は送信間隔と質問による確認の設定を追加します。質問による確認は以前の設定に関係なくオフです。`0015` はブロック時の返信のオン・オフを追加し、既存の内容はオンのままです。`0014` は入力待ちの設定を記録します。`0013` は AI ブロックリストを追加し、AI による追加を既定でオンにします。`0012` は4種類のメッセージの即ブロックと AI 判定を既定で有効にします。`0011` は管理者がすでに返信したユーザーを照合対象から外します。従来の計算確認は削除し、古い `CAPTCHA_ENABLED` 変数は無視されます。古いデータ列は残します。更新時に回答待ちだったユーザーはその後そのまま転送され、一時保存された最初のメッセージは自動転送されません。
+更新前に `0008_keyword_blocklist.sql`、`0009_block_notice.sql`、`0010_group_fallback.sql`、`0011_keyword_exemption.sql`、`0012_spam_filters.sql`、`0013_ai_keywords.sql`、`0014_input_prompts.sql`、`0015_block_reply_switch.sql`、`0016_custom_settings.sql`、`0017_ai_threshold_steps.sql`、`0018_blocked_messages.sql`、`0019_menu_messages.sql`、`0020_message_deletions.sql`、`0021_account_checks.sql` を適用し、`triggers.crons` を `* * * * *` に変更してください。`0021` はユーザーごとのアカウント確認日時を記録します。更新後すぐに最初の確認を始め、削除済みアカウントのデータを消去します。`0020` は削除予定の管理メニューを記録し、`0019` を置き換えます。`0018` は自動ブロックのきっかけになったメッセージの保存を追加します。`0017` は以前の AI しきい値を新しい選択肢に切り上げます（65% は 70% になります）。`0016` は送信間隔と質問による確認の設定を追加します。質問による確認は以前の設定に関係なくオフです。`0015` はブロック時の返信のオン・オフを追加し、既存の内容はオンのままです。`0014` は入力待ちの設定を記録します。`0013` は AI ブロックリストを追加し、AI による追加を既定でオンにします。`0012` は4種類のメッセージの即ブロックと AI 判定を既定で有効にします。`0011` は管理者がすでに返信したユーザーを照合対象から外します。従来の計算確認は削除し、古い `CAPTCHA_ENABLED` 変数は無視されます。古いデータ列は残します。更新時に回答待ちだったユーザーはその後そのまま転送され、一時保存された最初のメッセージは自動転送されません。
 
 ### データと制限
 
 D1 には転送に必要な User ID、表示名／ユーザー名、トピック／メッセージ ID、言語設定、処理状況を保存します。通常どおり転送したメッセージの本文は保存せず、メディア本体はどのメッセージでも保存しません。自動ブロックのきっかけになったメッセージだけは、Telegram から届いた内容全体（テキスト、リンク、ボタン、送信者情報）を後で確認できるよう D1 の `blocked_messages` に保存し、180日を過ぎると定期クリーンアップで削除します。Bot からは閲覧できず、ブロック後のほかのメッセージと手動ブロックは保存しません。AI 判定を有効にすると、知らない相手のテキストを Cloudflare Workers AI に送って判定します。AI ブロックリストには、スパムから選んだ短い語と元の User ID を保存します。管理側にはユーザーの基本情報が表示され、匿名サービスではありません。トピックは独立した閲覧権限でもないため、管理グループには信頼できるメンバーだけを招待してください。
 
-保存データはデプロイした管理者が管理し、ユーザー自身による消去機能はありません。Telegram の既存メッセージやバックアップは別途管理してください。ブロックは管理者が解除するまで保持します。処理状況の表示は実際の送受信テストの代わりにはなりません。
+**削除済みアカウント**：ユーザーごとに24時間に1回 `getChat` で確認します（1分あたり最大20人）。アカウントの削除を確認すると、D1 にあるそのユーザーのデータ、ブロック状態、メッセージの対応情報を削除します。自動ブロック時のメッセージは180日まで残し、AI ブロックリストと Telegram のトピックも残します。確認に失敗した場合や、チャットが見つからないと返された場合は削除済みとみなさず、データは消しません。
+
+保存データはデプロイした管理者が管理し、ユーザー自身による消去機能はありません。Telegram の既存メッセージやバックアップは別途管理してください。ブロックは管理者が解除するか、アカウントが削除されるまで保持します。処理状況の表示は実際の送受信テストの代わりにはなりません。
 
 30 日を超えたメッセージの対応情報は次の定期クリーンアップで削除します。対応が失効すると古いメッセージの編集や管理者個別チャットモードの返信を転送できない場合があります。Telegram のコピー実行後に応答が失われると再試行で重複する可能性があるため、再送前に両側を確認してください。対応の保存は再試行し、失敗時はコピーの取り消しを試みます。両方失敗すると自動再送を止め、送信者に通知します。
 
@@ -543,7 +547,7 @@ Set these under the Worker's Variables and Secrets in Cloudflare:
 | `MESSAGE_INTERVAL_SECONDS` | Text, optional | Minimum interval for ordinary messages; default 2 seconds, range 0–60 |
 | `TIME_ZONE` | Text, optional | Time zone for auto-block notices and the blocked list, as an IANA name such as `Europe/London`; default `UTC` |
 
-Unset notices use the matching language's defaults. Custom text applies only to the deployment language and is limited to 4096 characters; other languages use built-in translations. These four texts can only be changed with variables. The message interval can also be changed under Filter settings in the admin menu, which takes priority over the variable. The [schedule](https://developers.cloudflare.com/workers/configuration/cron-triggers/) is set under `triggers.crons`: the example `* * * * *` runs every minute to delete expired admin menus, and cleans up old data daily at 03:17 UTC. With any other schedule, each run does both, so menus are deleted later. Disabling the schedule stops both.
+Unset notices use the matching language's defaults. Custom text applies only to the deployment language and is limited to 4096 characters; other languages use built-in translations. These four texts can only be changed with variables. The message interval can also be changed under Filter settings in the admin menu, which takes priority over the variable. The [schedule](https://developers.cloudflare.com/workers/configuration/cron-triggers/) is set under `triggers.crons`: the example `* * * * *` runs every minute to delete expired admin menus and check for deleted accounts, and cleans up old data daily at 03:17 UTC. With any other schedule, each run does all three, so menus are deleted later and account checks take longer (up to 20 users per run). Disabling the schedule stops them all.
 
 ```powershell
 if (-not (Test-Path -LiteralPath private-credentials/telegram-webhook-secret.dpapi)) {
@@ -656,13 +660,15 @@ Any block, automatic or manual, deletes the user's topic; a manual block is conf
 
 Rule and type checks run in memory and add no D1 usage.
 
-Apply `0008_keyword_blocklist.sql`, `0009_block_notice.sql`, `0010_group_fallback.sql`, `0011_keyword_exemption.sql`, `0012_spam_filters.sql`, `0013_ai_keywords.sql`, `0014_input_prompts.sql`, `0015_block_reply_switch.sql`, `0016_custom_settings.sql`, `0017_ai_threshold_steps.sql`, `0018_blocked_messages.sql`, `0019_menu_messages.sql`, and `0020_message_deletions.sql` before upgrading, and change `triggers.crons` to `* * * * *`. `0020` records the admin menus to delete and replaces `0019`. `0018` starts keeping the message behind each automatic block. `0017` moves an earlier AI threshold up to the next new choice (65% becomes 70%). `0016` adds the message interval and question check settings; the question check is off whatever the old settings were. `0015` adds the on/off switch for the block reply, leaving existing replies on. `0014` records which setting is waiting for input. `0013` adds the AI blocklist, with AI additions on by default. `0012` turns on blocking of the four message types and the AI check by default. `0011` exempts existing users the admin has already replied to. The arithmetic check was removed, and an old `CAPTCHA_ENABLED` variable is ignored. Old data columns are kept. Users still answering a question when you upgrade are relayed directly afterwards; their staged first message is not replayed.
+Apply `0008_keyword_blocklist.sql`, `0009_block_notice.sql`, `0010_group_fallback.sql`, `0011_keyword_exemption.sql`, `0012_spam_filters.sql`, `0013_ai_keywords.sql`, `0014_input_prompts.sql`, `0015_block_reply_switch.sql`, `0016_custom_settings.sql`, `0017_ai_threshold_steps.sql`, `0018_blocked_messages.sql`, `0019_menu_messages.sql`, `0020_message_deletions.sql`, and `0021_account_checks.sql` before upgrading, and change `triggers.crons` to `* * * * *`. `0021` records when each user's account was last checked; the first round starts right after the upgrade and removes the data of deleted accounts. `0020` records the admin menus to delete and replaces `0019`. `0018` starts keeping the message behind each automatic block. `0017` moves an earlier AI threshold up to the next new choice (65% becomes 70%). `0016` adds the message interval and question check settings; the question check is off whatever the old settings were. `0015` adds the on/off switch for the block reply, leaving existing replies on. `0014` records which setting is waiting for input. `0013` adds the AI blocklist, with AI additions on by default. `0012` turns on blocking of the four message types and the AI check by default. `0011` exempts existing users the admin has already replied to. The arithmetic check was removed, and an old `CAPTCHA_ENABLED` variable is ignored. Old data columns are kept. Users still answering a question when you upgrade are relayed directly afterwards; their staged first message is not replayed.
 
 ### Data and limits
 
 D1 stores routing-related User IDs, display names/usernames, topic/message IDs, language preferences, and processing state. The text of normally relayed messages is not stored, and media content never is. Only the message that triggers an automatic block is kept in full as Telegram sent it (text, links, buttons, sender details), in the D1 table `blocked_messages`, so the deployment owner can review it later; the scheduled cleanup deletes it after 180 days. The bot offers no way to view it, and later messages from a blocked user and manual blocks are not kept. With the AI check on, strangers' text is sent to Cloudflare Workers AI for classification; the AI blocklist stores short terms picked from spam and the source User ID. The admin sees basic user information; this is not an anonymous service. Topics are not separate read-access boundaries, so invite only trusted members to the admin group.
 
-Stored data is managed by the deployment owner; there is no user self-service erasure. Existing Telegram messages and backups are managed separately. Blocks remain until the admin removes them. Relay status does not replace a real send-and-reply test.
+**Deleted accounts**: each user is looked up with `getChat` once every 24 hours, up to 20 users a minute. When the account turns out to be deleted, that user's D1 data, block status, and message mappings are removed. The message behind an automatic block still stays for up to 180 days, and the AI blocklist and Telegram topic stay too. A failed lookup or a "chat not found" answer does not count as deleted, and nothing is removed.
+
+Stored data is managed by the deployment owner; there is no user self-service erasure. Existing Telegram messages and backups are managed separately. Blocks remain until the admin removes them or the account is deleted. Relay status does not replace a real send-and-reply test.
 
 Mappings older than 30 days are removed at the next scheduled cleanup. Once a mapping expires, old-message edits or replies in admin private-chat mode may no longer be routable. If Telegram copies a message but its response is lost, retrying can still deliver a duplicate; check both sides before resending. Mapping saves are retried, then the bot tries to remove the copy. If both fail, it stops automatic resending and notifies the sender.
 
