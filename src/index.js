@@ -1192,13 +1192,14 @@ const PANEL_BACK = { main: null, filters: "main", reply: "main", blocked: "main"
   learned: "filters", learned_clear: "learned", keywords_clear: "keywords", patterns_clear: "regex" };
 
 // Every admin panel: a short text plus the buttons for that place, edited in place when a button is tapped.
-// Buttons made by toggle() end in "on" or "off" and switch right there; the others open a panel or do what they say.
+// Buttons made by toggle() end in their state (on/off, or block/allow for message types) and switch right there; the others open a panel or do what they say.
 async function buildPanel(name, env, page = 0) {
   const language = env.BOT_LANGUAGE;
   const say = (key) => t(language, key);
   const button = (text, data) => ({ text, callback_data: data });
   const withValue = (icon, key, value) => `${icon} ${say(key)}${say("fieldSeparator")}${value}`;
-  const toggle = (icon, key, on, action) => button(withValue(icon, key, say(on ? "filterOn" : "filterOff")), `s:${action}:${on ? 0 : 1}`);
+  const toggle = (icon, key, on, action, [onKey, offKey] = ["filterOn", "filterOff"]) =>
+    button(withValue(icon, key, say(on ? onKey : offKey)), `s:${action}:${on ? 0 : 1}`);
   const listButtons = (list, items) => [
     [button(`➕ ${say("add")}`, `i:${list}_add`), ...(items.length ? [button(`➖ ${say("remove")}`, `i:${list}_del`)] : [])],
     ...(items.length ? [[button(`🗑 ${say("clearAll")}`, `m:${list}_clear`)]] : [])
@@ -1257,7 +1258,8 @@ async function buildPanel(name, env, page = 0) {
       rows.push([button(`🗑 ${say("confirmClear")}`, `s:${name}:1`)]);
     } else if (name === "types") {
       text = say("typesTitle");
-      const items = BLOCK_TYPES.map((type) => toggle(TYPE_ICONS[type], `type_${type}`, settings.types.includes(type), `type_${type}`));
+      const items = BLOCK_TYPES.map((type) => toggle(TYPE_ICONS[type], `type_${type}`, settings.types.includes(type), `type_${type}`,
+        ["typeBlock", "typeAllow"]));
       rows.push(items.slice(0, 2), items.slice(2));
     } else if (name === "ai") {
       text = `${say("filterAi")}${say("fieldSeparator")}${aiStatusText(settings, env, language)}\n\n`

@@ -2106,7 +2106,7 @@ const groupTap = (data, extra = {}) => adminTap(data, {
   message: { message_id: 501, chat: { id: -1001, type: "supergroup", is_forum: true } }, ...extra });
 const isBlocked = async (db, id = "2") => (await db.prepare("SELECT blocked FROM users WHERE user_id = ?").bind(id).first())?.blocked;
 
-test("投票、待辦清單、帶按鈕的訊息與聯絡人名片預設直接封鎖，可用按鈕關閉；回覆過的人不受影響", async () => {
+test("投票、待辦清單、帶按鈕的訊息與聯絡人名片預設直接封鎖，可用按鈕改為放行；回覆過的人不受影響", async () => {
   const cases = [
     ["poll", { poll: { question: "q", options: [] } }],
     ["checklist", { checklist: { title: "t", tasks: [] } }],
@@ -2128,7 +2128,7 @@ test("投票、待辦清單、帶按鈕的訊息與聯絡人名片預設直接�
       await nextTick(); await processUpdate({ callback_query: adminTap(`s:type_${type}:0`) }, env);
     }
     assert.deepEqual(calls.filter((call) => call.method === "editMessageText").at(-1).payload.reply_markup.inline_keyboard.flat().slice(0, 4).map((item) => item.text.split("：").pop()),
-      ["filterOff", "filterOn", "filterOn", "filterOff"].map((key) => t("zh", key)));
+      ["放行", "封鎖", "封鎖", "放行"]);
     await processUpdate({ message: userMessage(20, cases[3][1]) }, env);
     assert.notEqual(await isBlocked(db), 1);
     for (const type of ["contact", "poll"]) {
@@ -2898,7 +2898,7 @@ test("AI 門檻升級：新安裝預設 70，舊值進位到新的選項", () =>
   }
 }));
 
-test("開關寫明開啟或關閉、原地切換並留在同一頁；主選單與過濾設定只有兩個直接切換的按鈕", () => withDatabaseMock(async (db) => {
+test("開關寫明開啟或關閉（訊息類型為封鎖或放行）、原地切換並留在同一頁；主選單與過濾設定只有兩個直接切換的按鈕", () => withDatabaseMock(async (db) => {
   const env = { ...auditEnv(db), AI: { run: async () => ({ response: "" }) } }, calls = [];
   globalThis.fetch = recordCalls(calls);
   db.database.prepare("UPDATE bot_settings SET keyword_reply = '甲'").run();
@@ -2914,7 +2914,8 @@ test("開關寫明開啟或關閉、原地切換並留在同一頁；主選單�
     for (const { text, callback_data } of switches) {
       const target = callback_data.at(-1);
       const next = buttons(await tap(callback_data)).find((item) => item.callback_data === `${callback_data.slice(0, -1)}${1 - target}`);
-      const [state, flipped] = target === "1" ? ["filterOff", "filterOn"] : ["filterOn", "filterOff"];
+      const [on, off] = name === "types" ? ["typeBlock", "typeAllow"] : ["filterOn", "filterOff"];
+      const [state, flipped] = target === "1" ? [off, on] : [on, off];
       assert.ok(text.endsWith(`：${t("zh", state)}`), text);
       assert.equal(next?.text.replace("🔕", "🔔"), text.replace("🔕", "🔔").replace(t("zh", state), t("zh", flipped)), callback_data);
     }
