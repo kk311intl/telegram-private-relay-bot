@@ -1619,8 +1619,8 @@ test("管理者可一次輸入多個關鍵字，去重並可移除，設定跨�
   await processUpdate({ message: adminInput(13, "keywords_del", "代 理, 不存在") }, env);
   assert.deepEqual(await storedKeywords(db), ["加群", "VIP 福利", "新詞"]);
   await processUpdate({ message: adminInput(14, "keywords_add", "長".repeat(31)) }, env);
-  assert.ok(lastText(calls).startsWith("⚠️ " + t("zh", "keywordsLimit").replace("{max}", 100).replace("{length}", 30)));
-  await processUpdate({ message: adminInput(15, "keywords_add", Array.from({ length: 98 }, (_, i) => `w${i}`).join(",")) }, env);
+  assert.ok(lastText(calls).startsWith("⚠️ " + t("zh", "keywordsLimit").replace("{max}", 500).replace("{length}", 30)));
+  await processUpdate({ message: adminInput(15, "keywords_add", Array.from({ length: 498 }, (_, i) => `w${i}`).join(",")) }, env);
   assert.equal((await storedKeywords(db)).length, 3);
   assert.equal((await db.prepare("SELECT keywords_message_id FROM bot_settings").first()).keywords_message_id % 1000, 13);
   assert.equal((await db.prepare("SELECT COUNT(*) n FROM users").first()).n, 0);
@@ -2654,12 +2654,42 @@ test("清單面板在資料達到上限時仍不超過 Telegram 單則長度", (
   db.database.prepare("UPDATE bot_settings SET ai_keywords = ?, spam_patterns = ?, blocked_keywords = ?").run(
     JSON.stringify(Array.from({ length: 100 }, (_, i) => ({ word: `${i}${"詞".repeat(17)}`, user: "1" }))),
     JSON.stringify(Array.from({ length: 30 }, (_, i) => `${i}${"a".repeat(190)}`)),
-    JSON.stringify(Array.from({ length: 100 }, (_, i) => `${i}${"詞".repeat(27)}`)));
-  for (const language of ["zh", "ja", "en"]) for (const panel of ["m:blocked", "m:regex", "m:keywords", "m:learned"]) {
+    JSON.stringify(Array.from({ length: 500 }, (_, i) => `${i}${(i < 200 ? "😀" : "詞").repeat(27)}`)));
+  for (const language of ["zh", "ja", "en"]) for (const panel of ["m:blocked", "m:regex", "m:learned",
+    ...Array.from({ length: 8 }, (_, page) => `m:keywords:${page}`)]) {
     await processUpdate({ callback_query: adminTap(panel) }, { ...auditEnv(db), BOT_LANGUAGE: language });
     const { text } = calls.filter((call) => call.method === "editMessageText").at(-1).payload;
     assert.ok(text.replace(/<[^>]+>/g, "").length <= 4096, `${language} ${panel} ${text.length}`);
   }
+}));
+
+test("關鍵字上限 500 個，清單每頁 100 個；加詞後顯示最後一頁，每個詞都查得到也都生效", () => withDatabaseMock(async (db) => {
+  const calls = [], env = auditEnv(db);
+  globalThis.fetch = recordCalls(calls);
+  const words = Array.from({ length: 499 }, (_, i) => `詞${i}號`);
+  db.database.prepare("UPDATE bot_settings SET blocked_keywords = ?").run(JSON.stringify(words));
+  const listed = (payload) => payload.text.split("\n")[1].split(", ");
+  const open = async (data) => {
+    await processUpdate({ callback_query: adminTap(data) }, env);
+    return calls.filter((call) => call.method === "editMessageText").at(-1).payload;
+  };
+  await processUpdate({ message: adminInput(11, "keywords_add", "最後一詞") }, env);
+  assert.equal((await storedKeywords(db)).length, 500);
+  const sent = calls.filter((call) => call.method === "sendMessage").at(-1).payload;
+  assert.equal(listed(sent).at(-1), "最後一詞");
+  assert.deepEqual(buttonData(sent).slice(0, 2), ["m:keywords:3", "noop"]);
+
+  const seen = [];
+  for (let page = 0; page < 5; page += 1) seen.push(...listed(await open(`m:keywords:${page}`)));
+  assert.deepEqual(seen, [...words, "最後一詞"]);
+  assert.deepEqual(buttonData(await open("m:keywords")).slice(0, 3), ["noop", "m:keywords:1", "i:keywords_add"]);
+  assert.equal(listed(await open("m:keywords:99")).at(-1), "最後一詞");
+
+  await processUpdate({ message: adminInput(12, "keywords_add", "超過了") }, env);
+  assert.ok(lastText(calls).startsWith("⚠️ "));
+  assert.equal((await storedKeywords(db)).length, 500);
+  await processUpdate({ message: userMessage(20, { text: "看看最後一詞吧" }) }, env);
+  assert.equal(await isBlocked(db), 1);
 }));
 
 test("管理選單會替還開著的舊話題補上資訊卡按鈕，失敗不影響選單", () => withDatabaseMock(async (db) => {

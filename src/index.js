@@ -10,7 +10,10 @@ const MEDIA_GROUP_QUIET_MS = 900;
 const CONVERSATION_WINDOW_SECONDS = 6 * 60 * 60;
 const TELEGRAM_TIMEOUT_MS = 15_000;
 const SETTINGS_CACHE_MS = 60_000;
-const MAX_KEYWORDS = 100;
+const MAX_KEYWORDS = 500;
+// A page also ends early when long keywords would no longer fit one Telegram message.
+const KEYWORD_PAGE_SIZE = 100;
+const KEYWORD_PAGE_LENGTH = 3300;
 const MAX_KEYWORD_LENGTH = 30;
 const WORD_CHAR = /[\p{Script=Latin}\p{Nd}_]/u;
 const BLOCKED_PAGE_SIZE = 20;
@@ -1092,7 +1095,8 @@ async function processAdminInput(message, env) {
   const notice = message.date - Number(askedAt) > INPUT_WINDOW_SECONDS ? t(env.BOT_LANGUAGE, "inputExpired")
     : !value ? t(env.BOT_LANGUAGE, "inputTextOnly")
       : await saveAdminInput(action, value, commandOrder(message, env), env);
-  await sendPanel(env, message, INPUT_PANELS[action], notice);
+  // New keywords go to the end of the list, so the last page shows them.
+  await sendPanel(env, message, INPUT_PANELS[action], notice, action === "keywords_add" && !notice ? MAX_KEYWORDS : 0);
   await env.BOT_DB.prepare("UPDATE bot_settings SET input_prompts = '' WHERE id = 1 AND input_prompts = ?").bind(pending).run();
   await telegram(env, "deleteMessage", { chat_id: message.chat.id, message_id: Number(promptId) }).catch(() => {});
   return true;
@@ -1155,9 +1159,32 @@ function learnedText(settings, language) {
     : t(language, "learnedEmpty")) + "\n\n" + t(language, "learnedControls");
 }
 
-function keywordsText(list, language) {
-  return (list.length ? t(language, "keywordsList").replace("{count}", list.length) + "\n" + list.join(", ")
-    : t(language, "keywordsEmpty")) + "\n\n" + t(language, "keywordsControls");
+function buildKeywordsPage(list, requestedPage, language) {
+  const pages = [[]];
+  let length = 0;
+  for (const item of list) {
+    if (pages.at(-1).length === KEYWORD_PAGE_SIZE || length + item.length + 2 > KEYWORD_PAGE_LENGTH) {
+      pages.push([]);
+      length = 0;
+    }
+    pages.at(-1).push(item);
+    length += item.length + 2;
+  }
+  const page = clampInteger(requestedPage, 0, pages.length - 1, 0);
+  return {
+    text: (list.length ? t(language, "keywordsList").replace("{count}", list.length) + "\n" + pages[page].join(", ")
+      : t(language, "keywordsEmpty")) + "\n\n" + t(language, "keywordsControls"),
+    rows: pageButtons("keywords", page, pages.length, language)
+  };
+}
+
+function pageButtons(panel, page, pages, language) {
+  if (pages < 2) return [];
+  return [[
+    ...(page > 0 ? [{ text: `⬅️ ${t(language, "previous")}`, callback_data: `m:${panel}:${page - 1}` }] : []),
+    { text: `${page + 1}/${pages}`, callback_data: "noop" },
+    ...(page < pages - 1 ? [{ text: `${t(language, "next")} ➡️`, callback_data: `m:${panel}:${page + 1}` }] : [])
+  ]];
 }
 
 const SETTING_ORDER = { block_notice: "block_notice_message_id", ai_filter: "ai_message_id", ai_threshold: "ai_message_id",
@@ -1243,8 +1270,9 @@ async function buildPanel(name, env, page = 0) {
         [toggle("🧮", "quizTitle", settings.quiz, "quiz"), toggle(settings.notify ? "🔔" : "🔕", "filterNotice", settings.notify, "notice")]
       );
     } else if (name === "keywords") {
-      text = keywordsText(settings.list, language);
-      rows.push(...listButtons("keywords", settings.list));
+      const list = buildKeywordsPage(settings.list, page, language);
+      ({ text } = list);
+      rows.push(...list.rows, ...listButtons("keywords", settings.list));
     } else if (name === "learned") {
       text = learnedText(settings, language);
       rows.push([toggle("🧠", "learnSwitch", settings.learn, "learn")]);
@@ -1286,8 +1314,8 @@ async function buildPanel(name, env, page = 0) {
   return { text, parse_mode, link_preview_options: { is_disabled: true }, reply_markup: { inline_keyboard: rows } };
 }
 
-async function sendPanel(env, message, name, notice) {
-  const panel = await buildPanel(name, env);
+async function sendPanel(env, message, name, notice, page = 0) {
+  const panel = await buildPanel(name, env, page);
   const sent = await telegram(env, "sendMessage", { ...replyTarget(message), ...panel, text: notice ? `⚠️ ${notice}\n\n${panel.text}` : panel.text });
   await scheduleDeletion(env, message.chat.id, [sent.message_id, ...(parseCommand(message.text) ? [message.message_id] : [])]);
 }
@@ -1520,7 +1548,6 @@ async function buildBlockedPage(env, requestedPage) {
     SELECT user_id, username, first_name, last_name, updated_at, blocked_keyword FROM users
     WHERE blocked = 1 ORDER BY updated_at DESC, user_id LIMIT ? OFFSET ?
   `).bind(BLOCKED_PAGE_SIZE, page * BLOCKED_PAGE_SIZE).all()).results || [];
-  const rows = [];
   const lines = users.map((row) => {
     const name = escapeHtml(truncateWidth(safeIdentityText([row.first_name, row.last_name].filter(Boolean).join(" ")),
       BLOCKED_NAME_WIDTH)) || "—";
@@ -1528,14 +1555,8 @@ async function buildBlockedPage(env, requestedPage) {
       shortBlockReason(readBlockReason(row.blocked_keyword), language),
       /^\w{4,32}$/.test(row.username || "") ? `<a href="https://t.me/${row.username}">${name}</a>` : name].join("｜");
   });
-  if (pages > 1) {
-    rows.push([
-      ...(page > 0 ? [{ text: `⬅️ ${t(language, "previous")}`, callback_data: `m:blocked:${page - 1}` }] : []),
-      { text: `${page + 1}/${pages}`, callback_data: "noop" },
-      ...(page < pages - 1 ? [{ text: `${t(language, "next")} ➡️`, callback_data: `m:blocked:${page + 1}` }] : [])
-    ]);
-  }
-  return { text: [`${t(language, "blockedList")}${separator}${total}`, t(language, "blockedListColumns"), ...lines, "", t(language, "blockedListHint")].join("\n"), rows };
+  return { text: [`${t(language, "blockedList")}${separator}${total}`, t(language, "blockedListColumns"), ...lines, "", t(language, "blockedListHint")].join("\n"),
+    rows: pageButtons("blocked", page, pages, language) };
 }
 
 export async function relayUserMessageToAdmin(message, user, env, now) {

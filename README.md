@@ -175,7 +175,7 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 
 一般使用者直接傳訊即可；需要時可開啟[答題驗證](#zh-quiz)。使用者的文字、媒體說明、隱藏在文字下的連結、訊息按鈕、顯示名稱或轉貼來源含黑名單中任一關鍵字時，Bot 不轉送，並自動封鎖該使用者（預設不回覆，可在「封鎖回覆」設定）。比對不分大小寫與全半形，忽略不可見字元；英文與數字須整個單字相符（`ad` 不會命中 `address`），中日文沒有詞的邊界，出現即算，太短的中文詞可能誤擋。封鎖後 1 小時內不回應，之後沿用一般封鎖提示；誤判時在封鎖清單解除。使用者把已轉送的訊息編輯成含關鍵字時，同樣不同步並封鎖。相簿逐則判斷，觸發封鎖後其餘項目不再轉送，已送出的不撤回。
 
-在「過濾設定 → 關鍵字」查看、加入、移除或清空名單；加入與移除可一次輸入多個，用逗號分隔（半形、全形都可以）。最多 100 個、每個 30 字以內，重複的自動略過。名單保存在 D1，修改無須重新部署。
+在「過濾設定 → 關鍵字」查看、加入、移除或清空名單；加入與移除可一次輸入多個，用逗號分隔（半形、全形都可以）。最多 500 個、每個 30 字以內，重複的自動略過；清單每頁最多顯示 100 個。名單保存在 D1，修改無須重新部署。
 
 每次自動封鎖會發一則通知，列出觸發的關鍵字、時間、名稱、使用者名稱、User ID，並附解除封鎖按鈕；話題模式發到管理群組的 General，私訊模式發給管理者。同一人只在被封鎖的那一次通知，不轉送原訊息內容。可在過濾設定開關，設定保存在 D1；關閉通知不影響自動封鎖。通知發送失敗只記錄日誌，不影響封鎖。封鎖清單由新到舊分頁列出所有封鎖中的使用者與封鎖原因（關鍵字、正則、訊息類型、AI 信心度或手動封鎖；舊版封鎖的沒有原因）。時間依 `TIME_ZONE` 顯示，未設定則為 UTC。
 
@@ -406,7 +406,7 @@ Invoke-RestMethod 'https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/ready'
 
 ユーザーはそのまま送信できます。必要なら[質問による確認](#ja-quiz)をオンにできます。テキスト、メディアのキャプション、文字に埋め込まれたリンク、メッセージのボタン、表示名、転送元のいずれかにブロックリストのキーワードが含まれると、Bot は転送せず、そのユーザーを自動でブロックします（既定では返信なし。「ブロック時の返信」で設定可）。大文字小文字・全角半角を区別せず、不可視文字は無視します。英字と数字は単語全体の一致が必要で（`ad` は `address` に一致しません）、中国語・日本語は単語の境界がないため含まれていれば一致し、短すぎる語は誤検知の原因になります。ブロック後1時間は応答せず、その後は通常のブロック通知を使います。誤検知はブロック一覧で解除してください。転送済みメッセージをキーワード入りに編集した場合も同期せずブロックします。アルバムは1件ずつ判定し、ブロック後の残りは転送しません。送信済みの分は取り消しません。
 
-「フィルター設定 → キーワード」で一覧の確認、追加、削除、全削除ができます。追加と削除はカンマ区切り（半角・全角どちらも可）で複数を一度に入力できます。最大100件、各30文字までで、重複は自動で除外します。一覧は D1 に保存され、変更に再デプロイは不要です。
+「フィルター設定 → キーワード」で一覧の確認、追加、削除、全削除ができます。追加と削除はカンマ区切り（半角・全角どちらも可）で複数を一度に入力できます。最大500件、各30文字までで、重複は自動で除外します。一覧は1ページに最大100件を表示します。一覧は D1 に保存され、変更に再デプロイは不要です。
 
 自動ブロックのたびに、一致したキーワード、日時、名前、ユーザー名、User ID を、解除ボタン付きで通知します。トピックモードでは管理グループの General、個別チャットモードでは管理者に送ります。通知はブロックした1回だけで、元のメッセージ内容は転送しません。フィルター設定で切り替えられ、設定は D1 に保存されます。通知を無効にしても自動ブロックは続きます。通知の送信失敗はログに記録するだけで、ブロックには影響しません。ブロック一覧はブロック中のすべてのユーザーを新しい順にページ分けし、ブロックの理由（キーワード、正規表現、種類、AI の確信度、手動）とともに表示します。旧バージョンでのブロックには理由がありません。日時は `TIME_ZONE` に従い、未設定なら UTC です。
 
@@ -637,7 +637,7 @@ This stops only automated senders that cannot answer; it does not stop people or
 
 Users simply send messages; you can switch on a [question check](#en-quiz) if you need one. If a user's text, media caption, hidden link, message button, display name, or forward source contains any keyword on the blocklist, the bot does not relay it and blocks the sender automatically (with no reply unless you set one under Block reply). Matching ignores case, full/half width, and invisible characters. Latin words and numbers must match whole (`ad` does not match `address`); Chinese and Japanese have no word boundaries and match anywhere, so very short CJK keywords can cause false positives. Blocked users get no response for the first hour, then the usual blocked notice. Undo a false positive in the blocked list. Editing a relayed message to include a keyword also blocks the sender without syncing the edit. Albums are checked item by item; after a block, remaining items are not relayed, and items already sent are not withdrawn.
 
-Under Filter settings → Keywords the admin can view, add, remove, or clear keywords; several can be added or removed at once, separated by commas (full-width commas also work). Up to 100 keywords of 30 characters each; duplicates are skipped. The list is stored in D1 and changes need no redeploy.
+Under Filter settings → Keywords the admin can view, add, remove, or clear keywords; several can be added or removed at once, separated by commas (full-width commas also work). Up to 500 keywords of 30 characters each; duplicates are skipped, and the list shows up to 100 per page. The list is stored in D1 and changes need no redeploy.
 
 Each automatic block sends one notice with the matched keyword, time, name, username, and User ID, with an unblock button: to the admin group's General topic in topic mode, or to the admin in private-chat mode. A sender is reported only when blocked, and the original message is not relayed. Notices are switched on or off in the filter settings; the setting is stored in D1, and turning notices off does not stop automatic blocking. A failed notice is only logged and does not affect the block. The blocked list pages through every blocked user, newest first, with the reason (keyword, regex, message type, AI confidence, or manual); blocks made by older versions have none. Times use `TIME_ZONE`, or UTC when unset.
 
